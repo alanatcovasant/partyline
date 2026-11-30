@@ -1,9 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
+import { SprintLedger } from "./SprintLedger";
 import { DocsView } from "./DocsView";
 
-type DashboardTab = "stream" | "tasks" | "vq" | "fleet" | "diag";
+type DashboardTab = "stream" | "sprint" | "tasks" | "vq" | "fleet" | "diag";
 
 type Message = {
   id: number;
@@ -1113,11 +1114,12 @@ export function App() {
   const [subTab, setSubTab] = useState<DashboardTab>(() => {
     const p = new URLSearchParams(window.location.search);
     const t = p.get("tab") as DashboardTab;
-    if (t && ["stream", "tasks", "vq", "fleet", "diag"].includes(t)) return t;
+    if (t && ["stream", "sprint", "tasks", "vq", "fleet", "diag"].includes(t)) return t;
     if (p.has("task") || p.has("folder")) return "tasks";
+    if (p.has("sprint")) return "sprint";
     try {
       const saved = localStorage.getItem("partyline.dashboardTab") as DashboardTab;
-      if (saved && ["stream", "tasks", "vq", "fleet", "diag"].includes(saved)) return saved;
+      if (saved && ["stream", "sprint", "tasks", "vq", "fleet", "diag"].includes(saved)) return saved;
     } catch {}
     return "stream";
   });
@@ -1527,6 +1529,13 @@ export function App() {
             </button>
             <button
               type="button"
+              className={subTab === "sprint" ? "active" : ""}
+              onClick={() => handleSelectSubTab("sprint")}
+            >
+              🏃 Sprint 18 Ledger
+            </button>
+            <button
+              type="button"
               className={subTab === "tasks" ? "active" : ""}
               onClick={() => handleSelectSubTab("tasks")}
             >
@@ -1574,6 +1583,10 @@ export function App() {
         {/* Focused Tab Content */}
         {subTab === "stream" && (
           <MessageStream agents={agents} messages={messages} />
+        )}
+
+        {subTab === "sprint" && (
+          <SprintLedger />
         )}
 
         {subTab === "tasks" && (

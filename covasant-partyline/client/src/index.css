@@ -1000,3 +1000,583 @@ ul { list-style: none; margin: 0; padding: 0; }
   gap: 0.3rem;
   margin-top: 0.3rem;
 }
+
+
+/* ==========================================================================
+   SPRINT LEDGER & REFINED VALIDATION QUEUE STYLES
+   ========================================================================== */
+
+/* --- Sprint Ledger Layout --- */
+.sprint-ledger-container {
+  display: flex;
+  flex-direction: column;
+  gap: 1.2rem;
+}
+
+.sprint-header-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1.2rem;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.04);
+}
+
+.sprint-title-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 1rem;
+  flex-wrap: wrap;
+}
+
+.sprint-badge {
+  font-size: 0.8rem;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  background: #3b82f6;
+  color: #ffffff;
+  padding: 0.2rem 0.55rem;
+  border-radius: 4px;
+}
+
+.status-pill {
+  font-size: 0.75rem;
+  font-weight: 600;
+  padding: 0.15rem 0.5rem;
+  border-radius: 9999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.status-pill-active {
+  background: rgba(16, 185, 129, 0.12);
+  color: #10b981;
+  border: 1px solid rgba(16, 185, 129, 0.3);
+}
+
+.sprint-actions {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+
+.btn-primary {
+  background: var(--accent);
+  color: #ffffff;
+  border: none;
+  border-radius: 6px;
+  padding: 0.45rem 0.85rem;
+  font-weight: 600;
+  cursor: pointer;
+  transition: opacity 0.15s;
+}
+
+.btn-primary:hover:not(:disabled) {
+  opacity: 0.9;
+}
+
+.btn-primary:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+
+.btn-secondary {
+  background: transparent;
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.45rem 0.85rem;
+  font-weight: 500;
+  font-size: 0.85rem;
+  text-decoration: none;
+  cursor: pointer;
+  transition: background 0.15s;
+  display: inline-flex;
+  align-items: center;
+}
+
+.btn-secondary:hover {
+  background: rgba(127, 127, 127, 0.08);
+}
+
+.sprint-progress-section {
+  margin-top: 1rem;
+  padding-top: 0.9rem;
+  border-top: 1px solid var(--line);
+}
+
+.progress-labels {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.85rem;
+  margin-bottom: 0.4rem;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.sprint-progress-bar-track {
+  width: 100%;
+  height: 10px;
+  background: rgba(127, 127, 127, 0.15);
+  border-radius: 9999px;
+  overflow: hidden;
+}
+
+.sprint-progress-bar-fill {
+  height: 100%;
+  background: linear-gradient(90deg, #3b82f6, #10b981);
+  border-radius: 9999px;
+  transition: width 0.3s ease;
+}
+
+/* --- KPI Cards Grid --- */
+.kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 0.9rem;
+}
+
+.kpi-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem;
+  display: flex;
+  flex-direction: column;
+}
+
+.kpi-card-open {
+  border-left: 4px solid #8b5cf6;
+}
+
+.kpi-card-closed {
+  border-left: 4px solid #10b981;
+}
+
+.kpi-card-origin {
+  border-left: 4px solid #3b82f6;
+}
+
+.kpi-label {
+  font-size: 0.78rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+  margin-bottom: 0.3rem;
+}
+
+.kpi-value {
+  font-size: 1.6rem;
+  font-weight: 700;
+  line-height: 1.2;
+}
+
+.kpi-unit {
+  font-size: 0.85rem;
+  font-weight: 500;
+  color: var(--muted);
+}
+
+.kpi-subtext {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 0.3rem;
+}
+
+.origin-bar-container {
+  display: flex;
+  height: 8px;
+  border-radius: 4px;
+  overflow: hidden;
+  margin: 0.5rem 0 0.4rem;
+  background: rgba(127, 127, 127, 0.15);
+}
+
+.origin-segment {
+  height: 100%;
+}
+
+.origin-committed {
+  background: #3b82f6;
+}
+
+.origin-spillover {
+  background: #f97316;
+}
+
+.origin-touched {
+  background: #a855f7;
+}
+
+.origin-legend {
+  display: flex;
+  gap: 0.5rem;
+  font-size: 0.72rem;
+  flex-wrap: wrap;
+}
+
+.dot-committed { color: #3b82f6; font-weight: 500; }
+.dot-spillover { color: #f97316; font-weight: 500; }
+.dot-touched { color: #a855f7; font-weight: 500; }
+
+/* --- Stage Flow Pipeline --- */
+.stage-flow-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem;
+}
+
+.stage-flow-header {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  margin-bottom: 0.75rem;
+  flex-wrap: wrap;
+}
+
+.stage-tiles-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.6rem;
+}
+
+.stage-tile {
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-top-width: 4px;
+  border-radius: 6px;
+  padding: 0.65rem 0.6rem;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+}
+
+.stage-tile:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.08);
+}
+
+.stage-tile.active {
+  background: rgba(59, 130, 246, 0.08);
+  border-color: #3b82f6;
+  border-top-width: 4px;
+  box-shadow: 0 0 0 1px #3b82f6;
+}
+
+.stage-tile-top {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+}
+
+.stage-points {
+  font-size: 0.75rem;
+  font-weight: 600;
+  color: var(--muted);
+}
+
+.stage-tile-title {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin: 0.25rem 0 0.35rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.stage-tile-count {
+  font-size: 0.8rem;
+  color: var(--fg);
+}
+
+/* --- Reconcile Panel --- */
+.reconcile-panel {
+  background: var(--card);
+  border: 1px solid #f59e0b;
+  border-radius: 8px;
+  padding: 1rem;
+  margin-bottom: 0.5rem;
+}
+
+.reconcile-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  margin-bottom: 0.6rem;
+}
+
+.reconcile-header h3 {
+  margin: 0;
+  font-size: 1rem;
+  color: #d97706;
+}
+
+/* --- Sprint Table Styles --- */
+.sprint-table th {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+
+.issue-number-link {
+  font-weight: 700;
+  color: var(--accent);
+  text-decoration: none;
+  font-size: 0.95rem;
+  display: inline-block;
+}
+
+.issue-number-link:hover {
+  text-decoration: underline;
+}
+
+.points-pill {
+  display: inline-block;
+  font-size: 0.7rem;
+  font-weight: 600;
+  background: rgba(127, 127, 127, 0.12);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  margin-left: 0.35rem;
+}
+
+.issue-title-text {
+  font-weight: 500;
+  line-height: 1.35;
+}
+
+.issue-submeta {
+  font-size: 0.78rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+  display: flex;
+  gap: 0.4rem;
+}
+
+.stage-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.25rem;
+  font-size: 0.75rem;
+  font-weight: 700;
+  padding: 0.15rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid;
+}
+
+.stage-name-subtext {
+  font-size: 0.72rem;
+  color: var(--muted);
+  margin-top: 0.2rem;
+}
+
+.origin-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  padding: 0.1rem 0.4rem;
+  border-radius: 4px;
+  border: 1px solid;
+  background: var(--bg);
+}
+
+.assignee-text {
+  font-size: 0.85rem;
+}
+
+.agent-badge {
+  font-size: 0.75rem;
+  color: #7c3aed;
+  margin-top: 0.15rem;
+}
+
+.stamp-badge {
+  background: rgba(127, 127, 127, 0.12);
+  padding: 0.1rem 0.35rem;
+  border-radius: 4px;
+  font-size: 0.75rem;
+  display: inline-block;
+}
+
+.evidence-link {
+  font-size: 0.78rem;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.evidence-link:hover {
+  text-decoration: underline;
+}
+
+.row-closed {
+  opacity: 0.75;
+}
+
+.row-closed:hover {
+  opacity: 1;
+}
+
+/* --- Validation Queue Refinements --- */
+.vq-overview-banner {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 1rem 1.2rem;
+  margin-bottom: 0.8rem;
+}
+
+.vq-meter-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  font-size: 0.85rem;
+  margin-bottom: 0.5rem;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+}
+
+.vq-meter-legend {
+  display: flex;
+  gap: 0.7rem;
+  font-size: 0.78rem;
+  font-weight: 600;
+  flex-wrap: wrap;
+}
+
+.vq-segmented-track {
+  display: flex;
+  height: 10px;
+  border-radius: 9999px;
+  overflow: hidden;
+  background: rgba(127, 127, 127, 0.15);
+}
+
+.vq-segment {
+  height: 100%;
+  transition: width 0.3s ease;
+}
+
+.vq-kpi-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
+  gap: 0.6rem;
+  margin-bottom: 0.8rem;
+}
+
+.vq-kpi-card {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.75rem 0.6rem;
+  text-align: left;
+  cursor: pointer;
+  transition: all 0.15s ease;
+  display: flex;
+  flex-direction: column;
+}
+
+.vq-kpi-card:hover {
+  transform: translateY(-2px);
+  border-color: var(--muted);
+}
+
+.vq-kpi-card.active {
+  border-color: var(--accent);
+  background: rgba(37, 99, 235, 0.08);
+  box-shadow: 0 0 0 1px var(--accent);
+}
+
+.vq-kpi-num {
+  font-size: 1.3rem;
+  font-weight: 700;
+  line-height: 1.1;
+  color: var(--fg);
+}
+
+.vq-kpi-lbl {
+  font-size: 0.75rem;
+  color: var(--muted);
+  margin-top: 0.25rem;
+}
+
+.vq-status-badge {
+  display: inline-flex;
+  align-items: center;
+  font-size: 0.75rem;
+  padding: 0.2rem 0.5rem;
+  border-radius: 4px;
+  border: 1px solid;
+  line-height: 1.2;
+}
+
+.target-pill {
+  font-size: 0.78rem;
+  background: rgba(127, 127, 127, 0.12);
+  padding: 0.15rem 0.4rem;
+  border-radius: 4px;
+  display: inline-block;
+}
+
+.claimed-agent-pill {
+  font-size: 0.75rem;
+  color: #7c3aed;
+  font-weight: 500;
+}
+
+.script-container {
+  display: flex;
+  align-items: center;
+  gap: 0.3rem;
+}
+
+.script-code {
+  font-size: 0.78rem;
+  background: var(--bg);
+  padding: 0.15rem 0.35rem;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  max-width: 28ch;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.proc-subtext {
+  font-size: 0.72rem;
+  margin-top: 0.2rem;
+}
+
+.pr-link {
+  font-size: 0.78rem;
+  color: var(--accent);
+  text-decoration: none;
+}
+
+.pr-link:hover {
+  text-decoration: underline;
+}
+
+.btn-active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+}
+
+.empty-state-card {
+  background: var(--card);
+  border: 1px dashed var(--line);
+  border-radius: 8px;
+  padding: 2rem;
+  text-align: center;
+  margin: 1rem 0;
+}

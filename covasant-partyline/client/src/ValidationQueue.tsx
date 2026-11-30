@@ -37,13 +37,22 @@ export type VqCounts = {
   claimed: number;
 };
 
+const STATE_META: Record<VqItem["state"], { label: string; color: string; icon: string; desc: string }> = {
+  validated: { label: "Validated", color: "#10b981", icon: "✓", desc: "Passed executed check on target commit" },
+  failed: { label: "Failed", color: "#ef4444", icon: "✕", desc: "Execution failed (exit code 1)" },
+  inconclusive: { label: "Inconclusive", color: "#f59e0b", icon: "?", desc: "Inconclusive or timed out (exit code 2)" },
+  self_reported: { label: "Self-Reported", color: "#f97316", icon: "⚠", desc: "Pass claimed without runner execution" },
+  claimed: { label: "Claimed", color: "#8b5cf6", icon: "🔒", desc: "Currently reserved by a validator agent" },
+  pending: { label: "Pending", color: "#64748b", icon: "⏳", desc: "Awaiting execution on target deployment" },
+};
+
 export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: VqCounts) => void }) {
   const params = new URLSearchParams(window.location.search);
   const [items, setItems] = useState<VqItem[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [targetFilter, setTargetFilter] = useState(params.get("vq_target") || "");
-  const [stateFilter, setStateFilter] = useState(params.get("vq_state") || "");
+  const [stateFilter, setStateFilter] = useState<string>(params.get("vq_state") || "");
   const [query, setQuery] = useState("");
   const [selectedItem, setSelectedItem] = useState<{ issue_ref: string; target: string } | null>(null);
   const [itemDetails, setItemDetails] = useState<(VqItem & { runs?: VqRun[] }) | null>(null);
@@ -157,28 +166,6 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
     setTimeout(() => setCopiedCmd(null), 2000);
   }
 
-  function renderStateBadge(state: VqItem["state"], executed?: boolean | null) {
-    switch (state) {
-      case "validated":
-        return (
-          <span className="tag t-done" title="Passed executed check on target commit">
-            ✓ Validated {executed && <span style={{ opacity: 0.85, fontSize: "0.85em" }}>(exec)</span>}
-          </span>
-        );
-      case "self_reported":
-        return <span className="tag t-warn" title="Reported pass, but not captured by runner execution">⚠ Self-reported</span>;
-      case "failed":
-        return <span className="tag t-blocked" title="Last run failed (exit code 1)">✕ Failed</span>;
-      case "inconclusive":
-        return <span className="tag t-claim" title="Last run inconclusive or timed out">? Inconclusive</span>;
-      case "claimed":
-        return <span className="tag" style={{ background: "#7c3aed" }} title="Currently claimed by validator">Claimed</span>;
-      case "pending":
-      default:
-        return <span className="tag opt" title="Awaiting validation on deployed target">Pending</span>;
-    }
-  }
-
   const counts = useMemo(() => {
     const c: VqCounts = {
       total: items.length,
@@ -200,83 +187,194 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
     return c;
   }, [items]);
 
+  const verifiedRate = counts.total > 0 ? Math.round((counts.validated / counts.total) * 100) : 0;
+
+  function renderStateBadge(state: VqItem["state"], executed?: boolean | null) {
+    const meta = STATE_META[state] || { label: state, color: "#6b7280", icon: "•", desc: "" };
+    return (
+      <span
+        className="vq-status-badge"
+        style={{
+          color: meta.color,
+          backgroundColor: `${meta.color}15`,
+          borderColor: meta.color,
+        }}
+        title={meta.desc}
+      >
+        <span style={{ marginRight: "0.25rem" }}>{meta.icon}</span>
+        <b>{meta.label}</b>
+        {state === "validated" && executed && (
+          <span style={{ opacity: 0.85, fontSize: "0.8em", marginLeft: "0.25rem" }}>(exec)</span>
+        )}
+      </span>
+    );
+  }
+
   return (
     <section className="vq-panel">
-      <div className="section-header-row">
+      {/* Top Header & Context */}
+      <div className="section-header-row" style={{ alignItems: "flex-start" }}>
         <div>
-          <h2>🧪 Validation Queue</h2>
-          <p className="muted" style={{ margin: "0.2rem 0 0" }}>
-            Code-complete fixes awaiting deployed verification. State is derived from executed runs, not typed claims.
+          <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
+            <h2 style={{ margin: 0 }}>🧪 Validation Queue</h2>
+            <span className="status-pill status-pill-active">Live Verification</span>
+          </div>
+          <p className="muted" style={{ margin: "0.25rem 0 0" }}>
+            Code-complete issues deployed to target environments awaiting verified validation runs. State is derived from execution exit codes, not typed claims.
           </p>
         </div>
-        <div className="vq-counts-strip">
-          <button
-            type="button"
-            className={`badge-pill ${stateFilter === "" ? "active" : ""}`}
-            onClick={() => setStateFilter("")}
-            title="Show all validation items"
-          >
-            <b>{counts.total}</b> total
+        <div style={{ display: "flex", gap: "0.5rem" }}>
+          <button type="button" className="btn-primary" onClick={refreshItems} disabled={loading}>
+            {loading ? "Refreshing…" : "↻ Refresh"}
           </button>
-          <button
-            type="button"
-            className={`badge-pill pill-valid ${stateFilter === "validated" ? "active" : ""}`}
-            onClick={() => setStateFilter(stateFilter === "validated" ? "" : "validated")}
-            title="Filter to verified executed passes"
-          >
-            ✓ <b>{counts.validated}</b> valid
-          </button>
-          {counts.failed > 0 && (
-            <button
-              type="button"
-              className={`badge-pill pill-fail ${stateFilter === "failed" ? "active" : ""}`}
-              onClick={() => setStateFilter(stateFilter === "failed" ? "" : "failed")}
-              title="Filter to failed runs (exit code 1)"
-            >
-              ✕ <b>{counts.failed}</b> failed
-            </button>
-          )}
-          {counts.inconclusive > 0 && (
-            <button
-              type="button"
-              className={`badge-pill pill-inconcl ${stateFilter === "inconclusive" ? "active" : ""}`}
-              onClick={() => setStateFilter(stateFilter === "inconclusive" ? "" : "inconclusive")}
-              title="Filter to inconclusive runs (exit code 2 / timeout)"
-            >
-              ? <b>{counts.inconclusive}</b> inconclusive
-            </button>
-          )}
-          {counts.self_reported > 0 && (
-            <button
-              type="button"
-              className={`badge-pill pill-selfrep ${stateFilter === "self_reported" ? "active" : ""}`}
-              onClick={() => setStateFilter(stateFilter === "self_reported" ? "" : "self_reported")}
-              title="Filter to self-reported passes (not runner-executed)"
-            >
-              ⚠ <b>{counts.self_reported}</b> self-reported
-            </button>
-          )}
-          <button
-            type="button"
-            className={`badge-pill pill-pend ${stateFilter === "pending" ? "active" : ""}`}
-            onClick={() => setStateFilter(stateFilter === "pending" ? "" : "pending")}
-            title="Filter to pending items awaiting validation"
-          >
-            <b>{counts.pending}</b> pending
-          </button>
-          {counts.claimed > 0 && (
-            <button
-              type="button"
-              className={`badge-pill pill-claimed ${stateFilter === "claimed" ? "active" : ""}`}
-              onClick={() => setStateFilter(stateFilter === "claimed" ? "" : "claimed")}
-              title="Filter to items currently claimed by an agent"
-            >
-              <b>{counts.claimed}</b> claimed
-            </button>
+        </div>
+      </div>
+
+      {/* Visual Totals Breakdown Meter */}
+      <div className="vq-overview-banner">
+        <div className="vq-meter-header">
+          <div className="vq-meter-title">
+            <span><b>Validation Health:</b> {counts.validated} of {counts.total} items validated ({verifiedRate}%)</span>
+          </div>
+          <div className="vq-meter-legend">
+            <span style={{ color: STATE_META.validated.color }}>● Validated ({counts.validated})</span>
+            {counts.failed > 0 && <span style={{ color: STATE_META.failed.color }}>● Failed ({counts.failed})</span>}
+            {counts.inconclusive > 0 && <span style={{ color: STATE_META.inconclusive.color }}>● Inconclusive ({counts.inconclusive})</span>}
+            {counts.self_reported > 0 && <span style={{ color: STATE_META.self_reported.color }}>● Self-reported ({counts.self_reported})</span>}
+            <span style={{ color: STATE_META.pending.color }}>● Pending ({counts.pending})</span>
+            {counts.claimed > 0 && <span style={{ color: STATE_META.claimed.color }}>● Claimed ({counts.claimed})</span>}
+          </div>
+        </div>
+
+        {/* Segmented Progress Track */}
+        <div className="vq-segmented-track" title={`Total: ${counts.total} items`}>
+          {counts.total > 0 ? (
+            <>
+              {counts.validated > 0 && (
+                <div
+                  className="vq-segment"
+                  style={{ width: `${(counts.validated / counts.total) * 100}%`, backgroundColor: STATE_META.validated.color }}
+                  title={`Validated: ${counts.validated}`}
+                />
+              )}
+              {counts.failed > 0 && (
+                <div
+                  className="vq-segment"
+                  style={{ width: `${(counts.failed / counts.total) * 100}%`, backgroundColor: STATE_META.failed.color }}
+                  title={`Failed: ${counts.failed}`}
+                />
+              )}
+              {counts.inconclusive > 0 && (
+                <div
+                  className="vq-segment"
+                  style={{ width: `${(counts.inconclusive / counts.total) * 100}%`, backgroundColor: STATE_META.inconclusive.color }}
+                  title={`Inconclusive: ${counts.inconclusive}`}
+                />
+              )}
+              {counts.self_reported > 0 && (
+                <div
+                  className="vq-segment"
+                  style={{ width: `${(counts.self_reported / counts.total) * 100}%`, backgroundColor: STATE_META.self_reported.color }}
+                  title={`Self-Reported: ${counts.self_reported}`}
+                />
+              )}
+              {counts.claimed > 0 && (
+                <div
+                  className="vq-segment"
+                  style={{ width: `${(counts.claimed / counts.total) * 100}%`, backgroundColor: STATE_META.claimed.color }}
+                  title={`Claimed: ${counts.claimed}`}
+                />
+              )}
+              {counts.pending > 0 && (
+                <div
+                  className="vq-segment"
+                  style={{ width: `${(counts.pending / counts.total) * 100}%`, backgroundColor: STATE_META.pending.color }}
+                  title={`Pending: ${counts.pending}`}
+                />
+              )}
+            </>
+          ) : (
+            <div className="vq-segment" style={{ width: "100%", backgroundColor: "#94a3b8" }} />
           )}
         </div>
       </div>
 
+      {/* KPI Cards Strip with Click-to-Filter */}
+      <div className="vq-kpi-grid">
+        <button
+          type="button"
+          className={`vq-kpi-card ${stateFilter === "" ? "active" : ""}`}
+          onClick={() => setStateFilter("")}
+          title="Show all items"
+        >
+          <div className="vq-kpi-num">{counts.total}</div>
+          <div className="vq-kpi-lbl">Total Enqueued</div>
+        </button>
+
+        <button
+          type="button"
+          className={`vq-kpi-card card-valid ${stateFilter === "validated" ? "active" : ""}`}
+          onClick={() => setStateFilter(stateFilter === "validated" ? "" : "validated")}
+          title="Filter to validated passes"
+        >
+          <div className="vq-kpi-num" style={{ color: STATE_META.validated.color }}>
+            ✓ {counts.validated}
+          </div>
+          <div className="vq-kpi-lbl">Validated Passes</div>
+        </button>
+
+        <button
+          type="button"
+          className={`vq-kpi-card card-fail ${stateFilter === "failed" ? "active" : ""}`}
+          onClick={() => setStateFilter(stateFilter === "failed" ? "" : "failed")}
+          title="Filter to failed runs"
+        >
+          <div className="vq-kpi-num" style={{ color: STATE_META.failed.color }}>
+            ✕ {counts.failed}
+          </div>
+          <div className="vq-kpi-lbl">Failed Runs</div>
+        </button>
+
+        <button
+          type="button"
+          className={`vq-kpi-card card-inconcl ${stateFilter === "inconclusive" ? "active" : ""}`}
+          onClick={() => setStateFilter(stateFilter === "inconclusive" ? "" : "inconclusive")}
+          title="Filter to inconclusive runs"
+        >
+          <div className="vq-kpi-num" style={{ color: STATE_META.inconclusive.color }}>
+            ? {counts.inconclusive}
+          </div>
+          <div className="vq-kpi-lbl">Inconclusive</div>
+        </button>
+
+        <button
+          type="button"
+          className={`vq-kpi-card card-pend ${stateFilter === "pending" ? "active" : ""}`}
+          onClick={() => setStateFilter(stateFilter === "pending" ? "" : "pending")}
+          title="Filter to pending validation items"
+        >
+          <div className="vq-kpi-num" style={{ color: STATE_META.pending.color }}>
+            ⏳ {counts.pending}
+          </div>
+          <div className="vq-kpi-lbl">Pending Runs</div>
+        </button>
+
+        {counts.claimed > 0 && (
+          <button
+            type="button"
+            className={`vq-kpi-card card-claimed ${stateFilter === "claimed" ? "active" : ""}`}
+            onClick={() => setStateFilter(stateFilter === "claimed" ? "" : "claimed")}
+            title="Filter to currently claimed items"
+          >
+            <div className="vq-kpi-num" style={{ color: STATE_META.claimed.color }}>
+              🔒 {counts.claimed}
+            </div>
+            <div className="vq-kpi-lbl">Claimed by Agent</div>
+          </button>
+        )}
+      </div>
+
+      {/* Filter and Search Bar */}
       <div className="progress-filters">
         <label>
           Target:{" "}
@@ -290,7 +388,7 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
         <label>
           Status:{" "}
           <select value={stateFilter} onChange={(e) => setStateFilter(e.target.value)}>
-            <option value="">All states ({counts.total})</option>
+            <option value="">All statuses ({counts.total})</option>
             <option value="validated">✓ Validated ({counts.validated})</option>
             <option value="failed">✕ Failed ({counts.failed})</option>
             <option value="inconclusive">? Inconclusive ({counts.inconclusive})</option>
@@ -305,28 +403,46 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
             type="search"
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Issue or author..."
-            style={{ minWidth: "180px" }}
+            placeholder="Issue ref or enqueued by..."
+            style={{ minWidth: "200px" }}
           />
         </label>
-        <button type="button" onClick={refreshItems} disabled={loading}>
-          {loading ? "Refreshing…" : "Refresh"}
-        </button>
+        {(targetFilter || stateFilter || query) && (
+          <button
+            type="button"
+            onClick={() => {
+              setTargetFilter("");
+              setStateFilter("");
+              setQuery("");
+            }}
+            className="btn-tiny"
+          >
+            Reset Filters
+          </button>
+        )}
       </div>
 
       {error && <p role="alert" style={{ color: "#dc2626" }}>{error}</p>}
 
       {!loading && !error && filteredItems.length === 0 && (
-        <p className="muted" style={{ padding: "1rem 0" }}>
-          No validation items match the filter. Enqueue an item with <code>partyline vq enqueue --issue owner/repo#N --target dev-eastus2</code>.
-        </p>
+        <div className="empty-state-card">
+          <p className="muted" style={{ margin: "0.5rem 0" }}>
+            No validation items match the active filter.
+          </p>
+          <p className="muted" style={{ fontSize: "0.85em", margin: 0 }}>
+            Enqueue an item using <code>partyline vq enqueue --issue owner/repo#N --target dev-eastus2 --script "..."</code>
+          </p>
+        </div>
       )}
 
+      {/* Visual Table Grid */}
       {filteredItems.length > 0 && (
         <>
           <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", margin: "0.5rem 0", flexWrap: "wrap", gap: "0.5rem" }}>
             <span className="muted">
               Showing {curPage * pageSize + 1}–{Math.min(filteredItems.length, (curPage + 1) * pageSize)} of {filteredItems.length} items
+              {stateFilter && ` (Filtered: ${stateFilter})`}
+              {targetFilter && ` (Target: ${targetFilter})`}
             </span>
             {pageCount > 1 && (
               <div className="pager" style={{ margin: 0, padding: 0 }}>
@@ -347,52 +463,71 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
             <table className="agent-grid vq-table">
               <thead>
                 <tr>
-                  <th>Issue / PR</th>
-                  <th>Target</th>
-                  <th>Status</th>
-                  <th>Claimed By</th>
-                  <th>Script / Procedure</th>
-                  <th>Last Run / Commit</th>
-                  <th style={{ minWidth: "140px" }}>Action</th>
+                  <th style={{ width: "160px" }}>Issue &amp; Origin</th>
+                  <th style={{ width: "120px" }}>Target</th>
+                  <th style={{ width: "150px" }}>Validation State</th>
+                  <th style={{ width: "140px" }}>Claimed By</th>
+                  <th>Script / Command</th>
+                  <th style={{ width: "140px" }}>Last Run Outcome</th>
+                  <th style={{ width: "130px" }}>Actions</th>
                 </tr>
               </thead>
               <tbody>
                 {pagedItems.map((it) => {
                   const isSelected = selectedItem?.issue_ref === it.issue_ref && selectedItem?.target === it.target;
+                  const meta = STATE_META[it.state] || { color: "#94a3b8" };
+
                   return (
                     <Fragment key={`${it.issue_ref}-${it.target}`}>
-                      <tr className={isSelected ? "row-selected" : undefined}>
-                        <td>
-                          <b>{it.issue_ref}</b>
+                      <tr className={`vq-row ${isSelected ? "row-selected" : ""}`}>
+                        {/* Issue Reference with colored state accent indicator */}
+                        <td style={{ borderLeft: `4px solid ${meta.color}` }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
+                            <b className="issue-ref-text">{it.issue_ref}</b>
+                          </div>
                           {it.pr && (
-                            <div>
-                              <a href={it.pr} target="_blank" rel="noopener noreferrer" className="muted" style={{ fontSize: "0.85em" }}>
-                                PR link ↗
+                            <div style={{ marginTop: "0.15rem" }}>
+                              <a href={it.pr} target="_blank" rel="noopener noreferrer" className="pr-link" title="Open PR on GitHub">
+                                ↗ PR Link
                               </a>
                             </div>
                           )}
-                          <div className="muted" style={{ fontSize: "0.78em" }}>by {it.enqueued_by}</div>
+                          <div className="muted" style={{ fontSize: "0.75em", marginTop: "0.2rem" }}>
+                            by {it.enqueued_by}
+                          </div>
                         </td>
+
+                        {/* Target Environment */}
                         <td>
-                          <code className="mono">{it.target}</code>
+                          <span className="target-pill mono">{it.target}</span>
                         </td>
-                        <td>{renderStateBadge(it.state, it.last_executed)}</td>
+
+                        {/* Prominent State Badge */}
+                        <td>
+                          {renderStateBadge(it.state, it.last_executed)}
+                        </td>
+
+                        {/* Claimed Status */}
                         <td>
                           {it.claimed_by ? (
-                            <span style={{ color: "#7c3aed", fontWeight: 500 }}>{it.claimed_by}</span>
+                            <div className="claimed-agent-pill mono" title={`Claimed by ${it.claimed_by}`}>
+                              🔒 {it.claimed_by}
+                            </div>
                           ) : (
-                            <span className="muted">unclaimed</span>
+                            <span className="muted" style={{ fontSize: "0.85em" }}>unclaimed</span>
                           )}
                         </td>
+
+                        {/* Script & Procedure */}
                         <td>
                           {it.script ? (
-                            <div style={{ display: "flex", alignItems: "center", gap: "0.3rem" }}>
-                              <code title={it.script} style={{ maxWidth: "20ch" }}>{it.script}</code>
+                            <div className="script-container">
+                              <code className="script-code" title={it.script}>{it.script}</code>
                               <button
                                 type="button"
                                 className="btn-tiny"
                                 onClick={() => copyText(it.script!, `script-${it.id}`)}
-                                title="Copy script command"
+                                title="Copy validation script command"
                               >
                                 {copiedCmd === `script-${it.id}` ? "✓" : "copy"}
                               </button>
@@ -401,39 +536,48 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
                             <span className="muted">—</span>
                           )}
                           {it.proc && (
-                            <div style={{ fontSize: "0.8em" }}>
+                            <div className="proc-subtext">
                               <span className="muted">proc: </span>
                               <span title={it.proc}>{it.proc.split("/").pop()}</span>
                             </div>
                           )}
                         </td>
+
+                        {/* Last Run & Commit */}
                         <td>
                           {it.last_exit_code !== null && it.last_exit_code !== undefined ? (
                             <div>
-                              <span className={`tag ${it.last_exit_code === 0 ? "t-done" : "t-blocked"}`} style={{ fontSize: "0.65rem", padding: "0 0.3rem" }}>
-                                exit {it.last_exit_code}
+                              <span
+                                className={`tag ${it.last_exit_code === 0 ? "t-done" : "t-blocked"}`}
+                                style={{ fontSize: "0.7rem", padding: "0.1rem 0.35rem" }}
+                              >
+                                Exit {it.last_exit_code} {it.last_exit_code === 0 ? "(PASS)" : "(FAIL)"}
                               </span>
-                              {it.last_executed && <span className="muted" style={{ fontSize: "0.75em", marginLeft: "0.2rem" }}>(exec)</span>}
+                              {it.last_executed && (
+                                <span className="muted" style={{ fontSize: "0.75em", marginLeft: "0.25rem" }}>(exec)</span>
+                              )}
                             </div>
                           ) : (
-                            <span className="muted">never run</span>
+                            <span className="muted" style={{ fontSize: "0.85em" }}>Never executed</span>
                           )}
                           {it.last_commit && (
-                            <div className="muted mono" style={{ fontSize: "0.8em" }}>
-                              {it.last_commit.substring(0, 8)}
+                            <div className="muted mono" style={{ fontSize: "0.75em", marginTop: "0.15rem" }}>
+                              @{it.last_commit.substring(0, 8)}
                             </div>
                           )}
                         </td>
+
+                        {/* Action buttons */}
                         <td>
-                          <div style={{ display: "flex", gap: "0.35rem", alignItems: "center" }}>
+                          <div style={{ display: "flex", gap: "0.3rem", alignItems: "center" }}>
                             <button
                               type="button"
-                              className={`btn-sm ${isSelected ? "active" : ""}`}
+                              className={`btn-sm ${isSelected ? "btn-active" : ""}`}
                               onClick={() => {
                                 if (isSelected) setSelectedItem(null);
                                 else setSelectedItem({ issue_ref: it.issue_ref, target: it.target });
                               }}
-                              title="Toggle runs and execution evidence inline"
+                              title="Toggle runs and execution output inline"
                             >
                               {isSelected ? "▲ Hide" : "▼ Runs"}
                             </button>
@@ -449,13 +593,14 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
                         </td>
                       </tr>
 
+                      {/* Inline Run Details Drawer */}
                       {isSelected && (
                         <tr className="vq-inline-row">
-                          <td colSpan={7} style={{ padding: "0.5rem 0.8rem", background: "rgba(127, 127, 127, 0.04)" }}>
-                            <div className="vq-details-drawer" style={{ margin: "0.2rem 0" }}>
-                              <div className="section-header-row" style={{ marginBottom: "0.5rem" }}>
+                          <td colSpan={7} style={{ padding: "0.75rem 1rem", background: "var(--card)" }}>
+                            <div className="vq-details-drawer">
+                              <div className="section-header-row" style={{ marginBottom: "0.6rem" }}>
                                 <h3 style={{ margin: 0, fontSize: "0.95rem" }}>
-                                  Evidence &amp; Runs: <code>{it.issue_ref}</code> on <code>{it.target}</code>
+                                  Evidence &amp; Runs for <code>{it.issue_ref}</code> on <code>{it.target}</code>
                                 </h3>
                                 <div style={{ display: "flex", gap: "0.4rem", alignItems: "center" }}>
                                   <button
@@ -463,23 +608,23 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
                                     className="btn-tiny"
                                     onClick={() => copyText(`partyline vq run --issue ${it.issue_ref} --target ${it.target}`, `run-inner-${it.id}`)}
                                   >
-                                    {copiedCmd === `run-inner-${it.id}` ? "✓ copied" : "copy run cmd"}
+                                    {copiedCmd === `run-inner-${it.id}` ? "✓ copied" : "copy run command"}
                                   </button>
                                   <button type="button" className="btn-sm" onClick={() => setSelectedItem(null)}>✕ Close</button>
                                 </div>
                               </div>
 
-                              {detailsLoading && <p className="muted" style={{ margin: "0.4rem 0" }}>Loading runs and evidence…</p>}
+                              {detailsLoading && <p className="muted" style={{ margin: "0.4rem 0" }}>Loading run records…</p>}
                               {detailsError && <p role="alert" style={{ color: "#dc2626" }}>{detailsError}</p>}
 
                               {itemDetails && (
                                 <div>
                                   <div className="vq-details-summary">
-                                    <div><b>Current State:</b> {renderStateBadge(itemDetails.state, itemDetails.last_executed)}</div>
+                                    <div><b>State:</b> {renderStateBadge(itemDetails.state, itemDetails.last_executed)}</div>
                                     <div><b>Target:</b> <code className="mono">{itemDetails.target}</code></div>
                                     {itemDetails.script && (
                                       <div style={{ gridColumn: "1 / -1" }}>
-                                        <b>Validation Command:</b>{" "}
+                                        <b>Validation Script:</b>{" "}
                                         <code className="mono" style={{ display: "inline-block", background: "var(--bg)", padding: "0.2rem 0.5rem", borderRadius: "4px" }}>
                                           {itemDetails.script}
                                         </code>
@@ -489,10 +634,10 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
                                     {itemDetails.pr && <div><b>PR:</b> <a href={itemDetails.pr} target="_blank" rel="noreferrer">{itemDetails.pr}</a></div>}
                                   </div>
 
-                                  <h4 style={{ margin: "0.6rem 0 0.3rem" }}>Recorded Runs ({itemDetails.runs?.length || 0})</h4>
+                                  <h4 style={{ margin: "0.75rem 0 0.4rem" }}>Recorded Runs ({itemDetails.runs?.length || 0})</h4>
                                   {(!itemDetails.runs || itemDetails.runs.length === 0) && (
                                     <p className="muted" style={{ margin: "0.4rem 0" }}>
-                                      No runs recorded yet. Run with <code>partyline vq run --issue {it.issue_ref} --target {it.target}</code>.
+                                      No run records captured. Execute with <code>partyline vq run --issue {it.issue_ref} --target {it.target}</code>.
                                     </p>
                                   )}
 
@@ -545,18 +690,19 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
         </>
       )}
 
+      {/* CLI Reference Helper */}
       <details style={{ marginTop: "1rem" }}>
         <summary className="muted" style={{ cursor: "pointer", fontSize: "0.85em" }}>
-          💡 CLI cheat sheet for Validation Queue
+          💡 Validation Queue CLI Reference
         </summary>
         <div className="snippet" style={{ marginTop: "0.4rem" }}>
-          <pre><code>{`# 1. Enqueue work awaiting validation on dev-eastus2:
-partyline vq enqueue --issue owner/repo#123 --target dev-eastus2 --script "pytest tests/acceptance.py" --proc docs/validation/123.md
+          <pre><code>{`# 1. Enqueue work awaiting deployed validation:
+partyline vq enqueue --issue owner/repo#123 --target dev-eastus2 --script "pytest tests/acceptance.py"
 
 # 2. Claim next pending item atomically:
 partyline vq next --target dev-eastus2
 
-# 3. Execute validation script and capture exit code + deployed commit:
+# 3. Execute validation script and record exit code + deployed commit:
 partyline vq run --issue owner/repo#123 --target dev-eastus2 --commit <sha>`}</code></pre>
         </div>
       </details>
