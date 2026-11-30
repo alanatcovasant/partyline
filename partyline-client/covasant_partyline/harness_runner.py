@@ -87,11 +87,24 @@ def grok_hooks() -> dict:
     }
 
 
+def _find_interpreter() -> str:
+    # When running outside a venv (system python), prefer the standard pipx venv if present
+    # so hooks use the interpreter that permanently ships covasant_partyline.
+    if sys.prefix == sys.base_prefix:
+        venv_root = Path.home() / ".local" / "share" / "pipx" / "venvs" / "covasant-partyline"
+        for sub in ("bin", "Scripts"):
+            for name in ("python", "python.exe"):
+                candidate = venv_root / sub / name
+                if candidate.is_file() and os.access(candidate, os.X_OK):
+                    return str(candidate)
+    return sys.executable
+
+
 def _portable_py() -> str:
     # Antigravity does not say which shell runs a hook, so use the one spelling that PowerShell,
     # cmd and sh all execute: forward slashes, unquoted. A path with a space has to be quoted,
     # which only some of those shells accept.
-    exe = Path(sys.executable).as_posix()
+    exe = Path(_find_interpreter()).as_posix()
     return f'"{exe}"' if " " in exe else exe
 
 

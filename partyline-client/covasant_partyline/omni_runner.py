@@ -57,14 +57,16 @@ from .harness_runner import HARNESSES
 Which = Callable[[str], str | None]
 # Runs `omnigent <name> --help`. Returns (exit code, combined output).
 Probe = Callable[[str, str], tuple[int, str]]
-OMNIGENT_URL = "http://127.0.0.1:6767"
-USAGE = """omni-pl <harness> [--fork CONV] [--resume CONV] [-- extra args]
+OMNIGENT_URL = "http://100.119.119.34:8000"
+USAGE = """omni-pl <harness> [--server URL] [--fork CONV] [--resume CONV] [-- extra args]
 
 harness: any harness the installed Omnigent knows. Either a CLI name from
          `omnigent --help` (claude, codex, cursor, kimi, devin, agy, grok, cmdc,
          cline, goose, opencode, pi, qwen, ...) or a harness id such as
          cline-native or native-grok. Omnigent validates it, not omni-pl.
 
+--server URL   Omnigent server URL (default: OMNIGENT_URL, ~/.omnigent/config.yaml,
+               or http://100.119.119.34:8000)
 --fork CONV    continue that Omnigent conversation on this harness
 --resume CONV  reattach the same conversation
 extra args     appended to the omnigent command
@@ -119,6 +121,7 @@ class Plan:
     api_fork: bool
     fork_agent: str | None
     warnings: tuple[str, ...]
+    server: str | None = None
 
 
 def _which(which: Which, name: str) -> str | None:
@@ -220,7 +223,7 @@ def confirm_with_omnigent(omni: str, name: str, probe: Probe | None = None) -> N
 def prepare(argv: list[str], which: Which | None = None, probe: Probe | None = None) -> Plan:
     """Resolve argv to an Omnigent command. Exits on a bad invocation."""
     which = shutil.which if which is None else which
-    harness, fork_id, resume_id, extra = _parse(argv)
+    harness, fork_id, resume_id, server_url, extra = _parse(argv)
     _, attach = resolve_attach(harness)
     omni = _which(which, "omnigent") or _which(which, "omni")
     if not omni:
@@ -273,16 +276,17 @@ def prepare(argv: list[str], which: Which | None = None, probe: Probe | None = N
         api_fork,
         fork_agent_for(harness) if api_fork else None,
         tuple(warnings),
+        server=server_url,
     )
 
 
-def _parse(argv: list[str]) -> tuple[str, str | None, str | None, tuple[str, ...]]:
+def _parse(argv: list[str]) -> tuple[str, str | None, str | None, str | None, tuple[str, ...]]:
     if not argv or argv[0] in ("-h", "--help"):
         sys.exit(USAGE)
     harness = argv[0]
     if harness.startswith("-"):
         sys.exit(f"omni-pl: the harness name comes first, got {harness!r}\n\n{USAGE}")
-    fork_id = resume_id = None
+    fork_id = resume_id = server_url = None
     extra: list[str] = []
     i = 1
     while i < len(argv):
@@ -298,12 +302,18 @@ def _parse(argv: list[str]) -> tuple[str, str | None, str | None, tuple[str, ...
                 fork_id = argv[i]
             else:
                 resume_id = argv[i]
+        elif arg == "--server":
+            i += 1
+            if i >= len(argv):
+                sys.exit("omni-pl: --server needs a server url")
+            server_url = argv[i]
+            extra.extend(["--server", argv[i]])
         else:
             extra.append(arg)
         i += 1
     if fork_id and resume_id:
         sys.exit("omni-pl: pass only one of --fork and --resume")
-    return harness, fork_id, resume_id, tuple(extra)
+    return harness, fork_id, resume_id, server_url, tuple(extra)
 
 
 def mail_text(msg: dict) -> str:
@@ -434,8 +444,48 @@ def post_fork_notice(harness: str, conv_id: str) -> None:
         print("omni-pl: partyline handoff post failed", file=sys.stderr)
 
 
-def _omnigent_base() -> str:
-    return os.environ.get("OMNIGENT_URL", OMNIGENT_URL).rstrip("/")
+def _load_omnigent_server() -> str | None:
+    for path in (Path(".omnigent/config.yaml"), Path.home() / ".omnigent" / "config.yaml"):
+        try:
+            if not path.is_file():
+                continue
+            for line in path.read_text(encoding="utf-8").splitlines():
+                line = line.strip()
+                if line.startswith("server:") or line.startswith("server="):
+                    val = line.split(":", 1)[1].strip() if ":" in line else line.split("=", 1)[1].strip()
+                    val = val.strip("'\"")
+                    if val:
+                        return val.rstrip("/")
+        except OSError:
+            pass
+    return None
+
+
+def _omnigent_base(explicit: str | None = None) -> str:
+    if explicit:
+        return explicit.rstrip("/")
+    env = os.environ.get("OMNIGENT_URL")
+    if env:
+        return env.rstrip("/")
+    cfg = _load_omnigent_server()
+    if cfg:
+        return cfg.rstrip("/")
+    return OMNIGENT_URL.rstrip("/")
+
+
+def _load_omnigent_token(base: str) -> str | None:
+    path = Path.home() / ".omnigent" / "auth_tokens.json"
+    try:
+        raw = json.loads(path.read_text(encoding="utf-8"))
+        if isinstance(raw, dict):
+            entry = raw.get(base) or raw.get(base + "/")
+            if isinstance(entry, dict):
+                return entry.get("access_token") or entry.get("token")
+            if isinstance(entry, str):
+                return entry
+    except (OSError, ValueError):
+        pass
+    return None
 
 
 def _request_json(method: str, url: str, body: dict | None = None) -> tuple[int, object]:
@@ -445,6 +495,8 @@ def _request_json(method: str, url: str, body: dict | None = None) -> tuple[int,
     if body is not None:
         req.add_header("Content-Type", "application/json")
     token = os.environ.get("OMNIGENT_TOKEN")
+    if not token:
+        token = _load_omnigent_token(_omnigent_base())
     if token:
         req.add_header("Authorization", f"Bearer {token}")
     try:
@@ -599,11 +651,12 @@ def watch_omnigent(
     stop: threading.Event,
     seen: set[int],
     known_sessions: set[str] | None,
+    base: str | None = None,
 ) -> None:
     """Append Partyline mail that arrives during this session into Omnigent."""
     cfg = cli._load_config()
     url = cli.resolve_url(cfg=cfg)
-    base = _omnigent_base()
+    base = base or _omnigent_base(plan.server)
     session_id = plan.resume_id
     while not stop.is_set():
         if known_sessions is None:
@@ -628,10 +681,106 @@ def watch_omnigent(
         stop.wait(5)
 
 
+def fetch_session_usage(base: str, session_id: str) -> dict | None:
+    """Read token and cost telemetry from an Omnigent session.
+
+    Returns a dict with `total_tokens`, `input_tokens`, `output_tokens`, `total_cost_usd`,
+    and `usage_by_model`, or None when unavailable.
+    """
+    status, payload = _request_json(method="GET", url=f"{base}/v1/sessions/{quote(session_id)}")
+    if status != 200 or not isinstance(payload, dict):
+        return None
+    usage_by_model = payload.get("usage_by_model") or {}
+    total_cost = payload.get("total_cost_usd")
+    last_tokens = payload.get("last_total_tokens")
+
+    tot_in, tot_out, tot_tokens = 0, 0, 0
+    model_summaries = {}
+    if isinstance(usage_by_model, dict):
+        for mname, musage in usage_by_model.items():
+            if isinstance(musage, dict):
+                in_tok = musage.get("input_tokens") or 0
+                out_tok = musage.get("output_tokens") or 0
+                t_tok = musage.get("total_tokens") or (in_tok + out_tok)
+                c_usd = musage.get("total_cost_usd")
+                tot_in += in_tok
+                tot_out += out_tok
+                tot_tokens += t_tok
+                model_summaries[mname] = {
+                    "input_tokens": in_tok,
+                    "output_tokens": out_tok,
+                    "total_tokens": t_tok,
+                    "cost_usd": c_usd,
+                }
+    if not tot_tokens and isinstance(last_tokens, int):
+        tot_tokens = last_tokens
+    if not tot_tokens and total_cost is None:
+        return None
+
+    return {
+        "session_id": session_id,
+        "input_tokens": tot_in,
+        "output_tokens": tot_out,
+        "total_tokens": tot_tokens,
+        "total_cost_usd": total_cost,
+        "usage_by_model": model_summaries,
+    }
+
+
+def post_session_usage(harness: str, session_id: str, usage: dict) -> None:
+    """Emit session token and cost metrics to the fleet via Partyline. Best-effort."""
+    tot = usage.get("total_tokens") or 0
+    in_t = usage.get("input_tokens") or 0
+    out_t = usage.get("output_tokens") or 0
+    cost = usage.get("total_cost_usd")
+    cost_str = f" (${cost:.2f})" if cost is not None else ""
+    summary = f"omnigent {harness} {session_id} used {tot:,} tokens ({in_t:,} in, {out_t:,} out){cost_str}"
+    print(f"omni-pl: {summary}", file=sys.stderr)
+
+    cfg = cli._load_config()
+    agent_id = cli.resolve_agent_id(cfg=cfg)
+    if not agent_id:
+        return
+    url = cli.resolve_url(cfg=cfg)
+    profile = cli.resolve_profile(url=url, cfg=cfg)
+    if not os.getenv("PARTYLINE_TOKEN") and profile:
+        token = cli._mint_token(profile)
+        if token:
+            os.environ["PARTYLINE_TOKEN"] = token
+    try:
+        cost_line = f"Cost: ${cost:.4f}\n" if cost is not None else ""
+        models_line = f"Models: {json.dumps(usage.get('usage_by_model', {}))}\n" if usage.get("usage_by_model") else ""
+        cli._request(
+            "POST",
+            url,
+            "/api/messages",
+            {
+                "agent_id": agent_id,
+                "message_type": "status",
+                "summary": summary,
+                "payload": (
+                    f"Omnigent session {session_id} completed on {harness}.\n"
+                    f"Tokens: {tot:,} total ({in_t:,} in, {out_t:,} out).\n"
+                    f"{cost_line}{models_line}"
+                ),
+                "metadata": {
+                    "omnigent_session_id": session_id,
+                    "omnigent_harness": harness,
+                    "omnigent_usage": usage,
+                },
+                "mentions": [],
+                "tag_everyone": False,
+            },
+        )
+    except SystemExit:
+        pass
+
+
 def launch(argv: list[str] | None = None) -> int:
     """Entry point for `omni-pl`."""
     args = list(sys.argv[1:] if argv is None else argv)
     plan = prepare(args)
+    base = _omnigent_base(plan.server)
     for warning in plan.warnings:
         print(warning, file=sys.stderr)
     if plan.hooks:
@@ -639,7 +788,7 @@ def launch(argv: list[str] | None = None) -> int:
     register_self(plan.harness)
     command = plan.command
     if plan.api_fork and plan.fork_id and plan.fork_agent:
-        new_id = fork_session(_omnigent_base(), plan.fork_id, plan.fork_agent)
+        new_id = fork_session(base, plan.fork_id, plan.fork_agent)
         command = (*plan.command, new_id, *plan.extra)
         # The new session exists before the watcher snapshots the list, so
         # it would never look new. Watch it by id.
@@ -647,16 +796,16 @@ def launch(argv: list[str] | None = None) -> int:
     if plan.fork_id:
         post_fork_notice(plan.harness, plan.fork_id)
     stop = threading.Event()
+    known_sessions = snapshot_session_ids(base) if plan.resume_id is None else None
     if plan.watch:
         cfg = cli._load_config()
         agent_id = cli.resolve_agent_id(cfg=cfg)
         if agent_id:
             url = cli.resolve_url(cfg=cfg)
             seen = prime_delivered(agent_id, url)
-            known = snapshot_session_ids(_omnigent_base())
             threading.Thread(
                 target=watch_omnigent,
-                args=(agent_id, plan, stop, seen, known),
+                args=(agent_id, plan, stop, seen, known_sessions, base),
                 daemon=True,
             ).start()
         else:
@@ -672,6 +821,16 @@ def launch(argv: list[str] | None = None) -> int:
                 continue
     finally:
         stop.set()
+        try:
+            sid = plan.resume_id
+            if not sid and known_sessions is not None:
+                sid = discover_session(base, known_sessions, plan.fork_id, None)
+            if sid:
+                usage = fetch_session_usage(base, sid)
+                if usage:
+                    post_session_usage(plan.harness, sid, usage)
+        except Exception:
+            pass
     return rc
 
 

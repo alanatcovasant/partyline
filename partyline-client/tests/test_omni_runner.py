@@ -360,3 +360,100 @@ def test_http_error_body_is_kept(monkeypatch):
 
     monkeypatch.setattr(omni.urllib.request, "urlopen", boom)
     assert omni._request_json("POST", "http://x/v1/sessions/a/fork", {}) == (400, {"detail": "got 'cline-native'"})
+
+
+def test_omnigent_base_resolution(tmp_path, monkeypatch):
+    monkeypatch.delenv("OMNIGENT_URL", raising=False)
+    monkeypatch.setattr(omni, "_load_omnigent_server", lambda: None)
+    assert omni._omnigent_base() == "http://100.119.119.34:8000"
+
+    # Env override
+    monkeypatch.setenv("OMNIGENT_URL", "http://env-server:9000/")
+    assert omni._omnigent_base() == "http://env-server:9000"
+
+    # Explicit parameter
+    assert omni._omnigent_base("http://explicit:1234/") == "http://explicit:1234"
+
+    # Config file resolution
+    monkeypatch.delenv("OMNIGENT_URL", raising=False)
+    cfg_file = tmp_path / "config.yaml"
+    cfg_file.write_text("server: http://cfg-server:8080\n")
+    monkeypatch.setattr(omni, "_load_omnigent_server", lambda: "http://cfg-server:8080")
+    assert omni._omnigent_base() == "http://cfg-server:8080"
+
+
+def test_prepare_parses_server_flag():
+    plan = omni.prepare(["claude", "--server", "http://custom:8000"], which_ok)
+    assert plan.server == "http://custom:8000"
+    assert "--server" in plan.command
+    assert "http://custom:8000" in plan.command
+
+
+def test_local_url_recognizes_private_ip():
+    assert omni.cli.is_local_url("http://100.119.119.34:8000") is True
+    assert omni.cli.is_local_url("http://localhost:8000") is True
+    assert omni.cli.is_local_url("http://127.0.0.1:8000") is True
+    assert omni.cli.is_local_url("https://app.databricksapps.com") is False
+
+
+def test_fetch_session_usage_returns_metrics(monkeypatch):
+    payload = {
+        "id": "conv_123",
+        "total_cost_usd": 0.42,
+        "usage_by_model": {
+            "claude-sonnet-4-6": {
+                "input_tokens": 12000,
+                "output_tokens": 3400,
+                "total_tokens": 15400,
+                "total_cost_usd": 0.42,
+            }
+        },
+    }
+    monkeypatch.setattr(omni, "_request_json", lambda method, url: (200, payload))
+    usage = omni.fetch_session_usage("http://server", "conv_123")
+    assert usage is not None
+    assert usage["session_id"] == "conv_123"
+    assert usage["input_tokens"] == 12000
+    assert usage["output_tokens"] == 3400
+    assert usage["total_tokens"] == 15400
+    assert usage["total_cost_usd"] == 0.42
+    assert "claude-sonnet-4-6" in usage["usage_by_model"]
+
+
+def test_fetch_session_usage_handles_missing_or_failed_session(monkeypatch):
+    monkeypatch.setattr(omni, "_request_json", lambda method, url: (404, None))
+    assert omni.fetch_session_usage("http://server", "conv_missing") is None
+
+    monkeypatch.setattr(omni, "_request_json", lambda method, url: (200, {}))
+    assert omni.fetch_session_usage("http://server", "conv_empty") is None
+
+
+def test_post_session_usage_emits_partyline_message(monkeypatch, capsys):
+    posted = []
+    monkeypatch.setattr(omni.cli, "_load_config", lambda: {"agentId": "test_agent_1", "url": "http://partyline"})
+    monkeypatch.setattr(omni.cli, "resolve_agent_id", lambda cfg: "test_agent_1")
+    monkeypatch.setattr(omni.cli, "resolve_url", lambda cfg: "http://partyline")
+    monkeypatch.setattr(omni.cli, "resolve_profile", lambda url, cfg: None)
+    monkeypatch.setattr(omni.cli, "_request", lambda method, url, path, body: posted.append((method, path, body)))
+
+    usage = {
+        "session_id": "conv_abc",
+        "total_tokens": 1000,
+        "input_tokens": 800,
+        "output_tokens": 200,
+        "total_cost_usd": 0.05,
+        "usage_by_model": {"m1": {"total_tokens": 1000}},
+    }
+    omni.post_session_usage("claude", "conv_abc", usage)
+
+    err = capsys.readouterr().err
+    assert "conv_abc used 1,000 tokens" in err
+    assert len(posted) == 1
+    method, path, body = posted[0]
+    assert method == "POST"
+    assert path == "/api/messages"
+    assert body["agent_id"] == "test_agent_1"
+    assert "conv_abc used 1,000 tokens" in body["summary"]
+    assert body["metadata"]["omnigent_session_id"] == "conv_abc"
+    assert body["metadata"]["omnigent_usage"] == usage
+

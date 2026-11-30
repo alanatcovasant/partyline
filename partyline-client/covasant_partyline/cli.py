@@ -464,12 +464,19 @@ def _load_config() -> dict:
 # onto the pre-#1545 env-only contract and went silently deaf on any clone that
 # carries its identity in .partyline/config.json.
 
-_LOCAL_URL_PREFIXES = ("http://localhost", "http://127.")
+_LOCAL_URL_PREFIXES = (
+    "http://localhost",
+    "http://127.",
+    "http://100.",
+    "http://10.",
+    "http://192.168.",
+    "http://172.",
+)
 
 
 def is_local_url(url: str) -> bool:
-    """True for an app on this machine — it needs no Databricks token or profile."""
-    return url.startswith(_LOCAL_URL_PREFIXES)
+    """True for an app on this machine or local network — it needs no Databricks token or profile."""
+    return url.startswith("http://") or url.startswith(_LOCAL_URL_PREFIXES)
 
 
 def resolve_agent_id(cli_arg: str | None = None, cfg: dict | None = None) -> str | None:
@@ -586,7 +593,7 @@ def _warn_mint_failed(profile: str, reason: str) -> None:
     )
 
 
-def _mint_token(profile: str) -> str | None:
+def _mint_token(profile: str, timeout: float = 30) -> str | None:
     """Best-effort Databricks OAuth token via the `databricks` CLI (stdlib subprocess only).
 
     Returns None if the CLI is missing or auth fails — the caller then proceeds tokenless
@@ -602,7 +609,7 @@ def _mint_token(profile: str) -> str | None:
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=timeout,
             check=True,
         ).stdout
         token = json.loads(out).get("access_token")
@@ -614,6 +621,8 @@ def _mint_token(profile: str) -> str | None:
     except subprocess.CalledProcessError as exc:
         stderr = (exc.stderr or "").strip()[:200]
         _warn_mint_failed(profile, f"`databricks auth token` exited {exc.returncode}: {stderr}")
+    except subprocess.TimeoutExpired:
+        _warn_mint_failed(profile, f"`databricks auth token` timed out after {timeout}s")
     except (subprocess.SubprocessError, ValueError, KeyError, OSError) as exc:
         _warn_mint_failed(profile, f"{type(exc).__name__}: {exc}")
     return None

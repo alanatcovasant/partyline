@@ -88,3 +88,20 @@ def test_valid_env_token_is_kept(monkeypatch):
 
     monkeypatch.setenv("PARTYLINE_TOKEN", _jwt(time.time() + 3600))
     assert cli.expired_env_token_exp() is None
+
+
+def test_mint_timeout_warns_and_respects_custom_timeout(monkeypatch, capsys):
+    recorded_timeout = []
+
+    def fake_run(cmd, timeout=None, **kw):
+        recorded_timeout.append(timeout)
+        raise subprocess.TimeoutExpired(cmd, timeout)
+
+    monkeypatch.setattr(subprocess, "run", fake_run)
+    monkeypatch.setattr(cli, "_mint_warned", False)
+
+    assert cli._mint_token("dev-eastus2", timeout=8) is None
+    assert recorded_timeout == [8]
+    err = capsys.readouterr().err
+    assert "timed out after 8s" in err
+

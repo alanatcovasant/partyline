@@ -41,7 +41,12 @@ FIND_DELAY_S = 2.0
 
 
 def _same_dir(a: str, b: str) -> bool:
-    return os.path.normcase(os.path.normpath(a)) == os.path.normcase(os.path.normpath(b))
+    # Normalize slashes and case (Windows drive letters/paths may be inspected on Linux/WSL)
+    a_norm = os.path.normcase(os.path.normpath(a)).replace("\\", "/")
+    b_norm = os.path.normcase(os.path.normpath(b)).replace("\\", "/")
+    if ":" in a_norm or ":" in b_norm or "\\" in a or "\\" in b:
+        return a_norm.lower() == b_norm.lower()
+    return a_norm == b_norm
 
 
 def _rollout_meta(path: Path) -> dict | None:

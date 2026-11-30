@@ -62,7 +62,9 @@ def _token(profile: str | None) -> str | None:
         return None  # local app — no profile to mint against, and none needed
     # Delegate to the cli mint so a failure is diagnosed the same way everywhere (one
     # stderr warning per process) instead of going silently deaf here.
-    return cli._mint_token(profile)
+    # Keep the timeout well below harness hook timeouts (e.g. Devin/Grok 30s) so a hung mint
+    # fails fast and cleanly rather than causing the harness to kill the hook on timeout.
+    return cli._mint_token(profile, timeout=8)
 
 
 def _unseen(agent_id: str, msgs: list) -> list:

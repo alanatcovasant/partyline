@@ -250,6 +250,22 @@ def test_agy_command_is_shell_agnostic(monkeypatch):
     assert hr.agy_hook()["PreInvocation"][0]["command"].startswith('"C:/Program Files/py/python.exe" -m')
 
 
+def test_portable_py_prefers_pipx_venv_when_outside_venv(monkeypatch, tmp_path):
+    monkeypatch.setattr(hr.sys, "prefix", "/usr")
+    monkeypatch.setattr(hr.sys, "base_prefix", "/usr")
+    monkeypatch.setattr(hr.sys, "executable", "/usr/bin/python3")
+    monkeypatch.setattr(hr.Path, "home", lambda: tmp_path)
+    pipx_bin = tmp_path / ".local" / "share" / "pipx" / "venvs" / "covasant-partyline" / "bin"
+    pipx_bin.mkdir(parents=True)
+    pipx_py = pipx_bin / "python"
+    pipx_py.write_text("")
+    pipx_py.chmod(0o755)
+
+    assert hr._find_interpreter() == str(pipx_py)
+    assert hr._portable_py() == str(pipx_py)
+
+
+
 def test_kimi_install_replaces_the_empty_default_and_is_idempotent(tmp_path):
     path = tmp_path / "config.toml"
     path.write_text('default_model = "m"\nhooks = []\ntheme = "dark"\n')
