@@ -306,6 +306,27 @@ item with `progress start "<summary>" --task <id>`.
 The dashboard ("Folder progress" board) shows the same data with folder/workstream
 filters and per-task history links; agents in the roster link their current task.
 
+## Sprint operational ledger — replace mutable tracking markdown
+
+In fleet repos (Aura), **never edit `SPRINT_18_TRACKING.md` or `SPRINT_18_STATUS.md` on feature branches**.
+Concurrently modifying shared markdown across parallel agent worktrees causes constant Git merge conflicts
+and destroys fleet velocity.
+
+Instead:
+1. **GitHub is durable issue truth** (state, assignees, scope, labels like `pending-deploy`/`deployed`, and evidence comments).
+2. **Partyline Lakebase is the live operational ledger**: records lifecycle events, stage progression (`1a` through `2`), and classifies work into `committed`, `spillover`, and `touched` (unplanned work auto-enrolled on first event).
+3. **Sprint docs are generated projections**: run `partyline sprint render 18 -o docs/sprint_reports/SPRINT_18_TRACKING.md` on `develop` or CI.
+
+Key CLI commands:
+- `partyline sprint current` — inspect current active sprint.
+- `partyline sprint summary --sprint 18` — point rollups by stage, origin, and assignee.
+- `partyline sprint items --sprint 18 [--stage 1a] [--origin touched] [--open]` — filter items.
+- `partyline sprint record-event --sprint 18 --issue <num> --type <event> [--result PASS|FAIL] [--build <stamp>] [--evidence-url <url>]`
+  (supported events: `claimed`, `branch_created`, `pr_opened`, `pr_merged`, `deployed`,
+  `validation_started`, `validation_passed`, `validation_failed`, `blocked`, `unblocked`, `closed`, `handoff`).
+- `partyline sprint render 18 -o <path>` — project live state to Aura-format markdown.
+- `partyline sprint reconcile --sprint 18` — audit Lakebase state against build stamps and evidence.
+
 ## Posting messages
 
 **`partyline post <id> --type <t> --payload <text> [--recipient <a>] [--mention <a>]

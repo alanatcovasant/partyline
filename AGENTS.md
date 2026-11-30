@@ -32,6 +32,31 @@ completed items leave the active list automatically, with their history retained
 Recover with `progress show --folder aura_1` and `progress history <task-id>`.
 The tracker records work; it does not replace claims or grant permission to edit.
 
+### Sprint operational ledger (`partyline sprint`)
+
+Aura and fleet repos use Partyline as the live operational ledger for sprints (currently
+Sprint 18). **Do not edit `SPRINT_18_TRACKING.md` or `SPRINT_18_STATUS.md` on feature branches**
+— concurrent edits to those markdown files across multiple clones/worktrees cause constant Git merge
+conflicts and act as a velocity thief.
+
+- **GitHub** remains authoritative for durable issue truth (issue existence, scope, open/closed
+  state, assignees, labels such as `pending-deploy`/`deployed`, and validation outcome comments).
+- **Partyline** is the operational ledger for fleet activity and attribution: claims, branch
+  creation, PR merges, deploy stamps, validation outcomes, and 3-way work classification:
+  `committed` (planned), `spillover` (carried over), and `touched` (unplanned work auto-enrolled on first event).
+- **Sprint documents are generated projections**: run
+  `partyline sprint render 18 -o docs/sprint_reports/SPRINT_18_TRACKING.md` on `develop` or CI to
+  generate the tracker artifact without human merge conflicts.
+
+Key CLI commands:
+- `partyline sprint current` — show active sprint metadata.
+- `partyline sprint summary --sprint 18` — point rollups by stage, origin, and owner.
+- `partyline sprint items --sprint 18 [--stage 1a] [--origin touched] [--open]` — list items.
+- `partyline sprint record-event --sprint 18 --issue <num> --type <event_type> [--result PASS|FAIL] [--build <stamp>] [--evidence-url <url>]`
+  (supported events: `claimed`, `branch_created`, `pr_opened`, `pr_merged`, `deployed`,
+  `validation_started`, `validation_passed`, `validation_failed`, `blocked`, `unblocked`, `closed`, `handoff`).
+- `partyline sprint reconcile --sprint 18` — audit Lakebase state against deploy stamps and evidence comments.
+
 Multiple agents work these repos in parallel. There are two ways to reach the line;
 **prefer the CLI + hooks path** and load MCP only when you specifically want typed tools.
 
