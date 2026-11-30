@@ -38,4 +38,12 @@ if [ -z "${PARTYLINE_TOKEN:-}" ]; then
   export PARTYLINE_TOKEN
 fi
 
-exec python -m covasant_partyline.cli "$@"
+# --- Resolve Python with covasant_partyline ---
+PYTHON="python"
+if [ -x "$ROOT/.venv/bin/python" ]; then
+  PYTHON="$ROOT/.venv/bin/python"
+elif [ -x "$HOME/.local/share/pipx/venvs/covasant-partyline/bin/python" ]; then
+  PYTHON="$HOME/.local/share/pipx/venvs/covasant-partyline/bin/python"
+fi
+
+exec "$PYTHON" -m covasant_partyline.cli "$@"
