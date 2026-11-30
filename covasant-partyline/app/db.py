@@ -383,6 +383,70 @@ CREATE TABLE IF NOT EXISTS claims (
 CREATE UNIQUE INDEX IF NOT EXISTS ux_claims_path
     ON claims (resource_path);
 
+CREATE TABLE IF NOT EXISTS sprints (
+    sprint_number INTEGER PRIMARY KEY,
+    title         TEXT NOT NULL,
+    start_date    TIMESTAMPTZ,
+    end_date      TIMESTAMPTZ,
+    status        TEXT NOT NULL DEFAULT 'active',
+    capacity_days NUMERIC,
+    goals         JSONB NOT NULL DEFAULT '[]'::jsonb,
+    metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS sprint_events (
+    id                 BIGSERIAL PRIMARY KEY,
+    sprint_number      INTEGER NOT NULL REFERENCES sprints(sprint_number) ON DELETE CASCADE,
+    issue_number       INTEGER NOT NULL,
+    repo               TEXT NOT NULL,
+    event_type         TEXT NOT NULL,
+    agent_id           TEXT,
+    pr_number          INTEGER,
+    commit_sha         TEXT,
+    deploy_target      TEXT,
+    build_stamp        TEXT,
+    validation_command TEXT,
+    result             TEXT,
+    evidence_url       TEXT,
+    idempotency_key    TEXT,
+    payload            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    occurred_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_sprint_events_sprint_issue
+    ON sprint_events (sprint_number, issue_number);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_events_idempotency
+    ON sprint_events (idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS sprint_items (
+    id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    sprint_number       INTEGER NOT NULL REFERENCES sprints(sprint_number) ON DELETE CASCADE,
+    repo                TEXT NOT NULL,
+    issue_number        INTEGER NOT NULL,
+    title               TEXT,
+    origin              TEXT NOT NULL DEFAULT 'touched',
+    stage               TEXT NOT NULL DEFAULT '1d',
+    points              INTEGER DEFAULT 0,
+    owner               TEXT,
+    validator_script    TEXT,
+    latest_result       TEXT,
+    latest_build_stamp  TEXT,
+    latest_evidence_url TEXT,
+    prs                 JSONB NOT NULL DEFAULT '[]'::jsonb,
+    metadata            JSONB NOT NULL DEFAULT '{}'::jsonb,
+    first_touched_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_touched_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_items_sprint_repo_issue
+    ON sprint_items (sprint_number, repo, issue_number);
+CREATE INDEX IF NOT EXISTS idx_sprint_items_stage
+    ON sprint_items (sprint_number, stage);
+CREATE INDEX IF NOT EXISTS idx_sprint_items_origin
+    ON sprint_items (sprint_number, origin);
+
 """
 
 # Native Lakehouse Sync (wal2delta CDC -> UC Delta SCD2 history) requires REPLICA
@@ -391,10 +455,13 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_claims_path
 # prior identity (access via GRANTs), so run them best-effort: they only matter for the
 # future wal2delta sync (PRD §14), never for correctness of the bus itself.
 _REPLICA_IDENTITY = [
-    "ALTER TABLE messages    REPLICA IDENTITY FULL",
-    "ALTER TABLE checkpoints REPLICA IDENTITY FULL",
-    "ALTER TABLE claims      REPLICA IDENTITY FULL",
-    "ALTER TABLE agents      REPLICA IDENTITY FULL",
+    "ALTER TABLE messages      REPLICA IDENTITY FULL",
+    "ALTER TABLE checkpoints   REPLICA IDENTITY FULL",
+    "ALTER TABLE claims        REPLICA IDENTITY FULL",
+    "ALTER TABLE agents        REPLICA IDENTITY FULL",
+    "ALTER TABLE sprints       REPLICA IDENTITY FULL",
+    "ALTER TABLE sprint_items  REPLICA IDENTITY FULL",
+    "ALTER TABLE sprint_events REPLICA IDENTITY FULL",
 ]
 
 # Idempotent migrations for existing databases (ADD COLUMN IF NOT EXISTS, NULL-only
@@ -490,6 +557,63 @@ _MIGRATIONS = [
     # preserves via COALESCE in register_agent — mid-session updates use update_agent_runtime.
     "ALTER TABLE agents ADD COLUMN IF NOT EXISTS harness TEXT",
     "ALTER TABLE agents ADD COLUMN IF NOT EXISTS model TEXT",
+    # Sprint operational tracking (sprints, sprint_events, sprint_items)
+    """CREATE TABLE IF NOT EXISTS sprints (
+        sprint_number INTEGER PRIMARY KEY,
+        title         TEXT NOT NULL,
+        start_date    TIMESTAMPTZ,
+        end_date      TIMESTAMPTZ,
+        status        TEXT NOT NULL DEFAULT 'active',
+        capacity_days NUMERIC,
+        goals         JSONB NOT NULL DEFAULT '[]'::jsonb,
+        metadata      JSONB NOT NULL DEFAULT '{}'::jsonb,
+        created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    )""",
+    """CREATE TABLE IF NOT EXISTS sprint_events (
+        id                 BIGSERIAL PRIMARY KEY,
+        sprint_number      INTEGER NOT NULL REFERENCES sprints(sprint_number) ON DELETE CASCADE,
+        issue_number       INTEGER NOT NULL,
+        repo               TEXT NOT NULL,
+        event_type         TEXT NOT NULL,
+        agent_id           TEXT,
+        pr_number          INTEGER,
+        commit_sha         TEXT,
+        deploy_target      TEXT,
+        build_stamp        TEXT,
+        validation_command TEXT,
+        result             TEXT,
+        evidence_url       TEXT,
+        idempotency_key    TEXT,
+        payload            JSONB NOT NULL DEFAULT '{}'::jsonb,
+        occurred_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_sprint_events_sprint_issue ON sprint_events (sprint_number, issue_number)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_events_idempotency ON sprint_events (idempotency_key) WHERE idempotency_key IS NOT NULL",
+    """CREATE TABLE IF NOT EXISTS sprint_items (
+        id                  UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+        sprint_number       INTEGER NOT NULL REFERENCES sprints(sprint_number) ON DELETE CASCADE,
+        repo                TEXT NOT NULL,
+        issue_number        INTEGER NOT NULL,
+        title               TEXT,
+        origin              TEXT NOT NULL DEFAULT 'touched',
+        stage               TEXT NOT NULL DEFAULT '1d',
+        points              INTEGER DEFAULT 0,
+        owner               TEXT,
+        validator_script    TEXT,
+        latest_result       TEXT,
+        latest_build_stamp  TEXT,
+        latest_evidence_url TEXT,
+        prs                 JSONB NOT NULL DEFAULT '[]'::jsonb,
+        metadata            JSONB NOT NULL DEFAULT '{}'::jsonb,
+        first_touched_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_touched_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at          TIMESTAMPTZ NOT NULL DEFAULT now()
+    )""",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_items_sprint_repo_issue ON sprint_items (sprint_number, repo, issue_number)",
+    "CREATE INDEX IF NOT EXISTS idx_sprint_items_stage ON sprint_items (sprint_number, stage)",
+    "CREATE INDEX IF NOT EXISTS idx_sprint_items_origin ON sprint_items (sprint_number, origin)",
 ]
 
 

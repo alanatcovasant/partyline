@@ -678,6 +678,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_vq_parser(sub)
     from .workq import add_parser as add_workq_parser
     add_workq_parser(sub)
+    from .sprint import add_parser as add_sprint_parser
+    add_sprint_parser(sub)
 
     sp = sub.add_parser("register", help="Register/refresh an agent")
     sp.add_argument("agent_id")

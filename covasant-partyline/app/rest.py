@@ -31,7 +31,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import handoff, progress, vq, workq
+from . import handoff, progress, sprint, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -146,6 +146,84 @@ async def queue_audit(repo: str | None = None) -> dict:
 @router.delete("/queue")
 async def queue_purge(repo: str) -> dict:
     return await run_in_threadpool(_vq_call, workq.purge_test_repo, repo)
+
+
+# --- Sprint Operations ---------------------------------------------------- #
+
+
+@router.get("/sprint/current")
+async def sprint_current() -> dict:
+    row = await run_in_threadpool(sprint.get_current_sprint)
+    if not row:
+        raise HTTPException(404, "no sprint found")
+    return row
+
+
+@router.get("/sprint/{sprint_number}")
+async def sprint_get(sprint_number: int) -> dict:
+    row = await run_in_threadpool(sprint.get_sprint, sprint_number)
+    if not row:
+        raise HTTPException(404, f"sprint {sprint_number} not found")
+    return row
+
+
+@router.post("/sprint")
+async def sprint_create(body: sprint.SprintCreate) -> dict:
+    return await run_in_threadpool(sprint.create_or_update_sprint, body)
+
+
+@router.post("/sprint/{sprint_number}/events")
+async def sprint_record_event(sprint_number: int, body: sprint.SprintEventCreate) -> dict:
+    return await run_in_threadpool(sprint.record_event, sprint_number, body)
+
+
+@router.get("/sprint/{sprint_number}/events")
+async def sprint_list_events(
+    sprint_number: int,
+    issue_number: int | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+) -> list[dict]:
+    return await run_in_threadpool(sprint.list_events, sprint_number, issue_number, limit)
+
+
+@router.get("/sprint/{sprint_number}/items")
+async def sprint_list_items(
+    sprint_number: int,
+    stage: str | None = None,
+    origin: str | None = None,
+    owner: str | None = None,
+    limit: int = Query(1000, ge=1, le=5000),
+) -> list[dict]:
+    return await run_in_threadpool(sprint.list_items, sprint_number, stage, origin, owner, limit)
+
+
+@router.post("/sprint/{sprint_number}/seed")
+async def sprint_seed(sprint_number: int, body: sprint.SprintSeedBatch) -> dict:
+    if body.sprint_number != sprint_number:
+        raise HTTPException(400, "sprint_number in path does not match payload")
+    return await run_in_threadpool(sprint.seed_items, body)
+
+
+@router.get("/sprint/{sprint_number}/summary")
+async def sprint_summary(sprint_number: int) -> dict:
+    try:
+        return await run_in_threadpool(sprint.get_summary, sprint_number)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get("/sprint/{sprint_number}/render")
+async def sprint_render(sprint_number: int, repo: str = "covasant/Aura") -> Response:
+    try:
+        content = await run_in_threadpool(sprint.render_markdown, sprint_number, repo)
+        return Response(content=content, media_type="text/markdown")
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.post("/sprint/{sprint_number}/reconcile")
+async def sprint_reconcile(sprint_number: int) -> dict:
+    return await run_in_threadpool(sprint.reconcile, sprint_number)
 
 
 @router.get("/health")
