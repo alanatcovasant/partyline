@@ -233,7 +233,10 @@ def command(args: argparse.Namespace) -> None:
             out_path.write_text(content, encoding="utf-8")
             print(f"Rendered Sprint {sprint_num} tracking markdown to {out_path} ({len(content)} bytes).")
         else:
-            print(content)
+            try:
+                print(content)
+            except BrokenPipeError:
+                pass
         return
 
     if args.action == "reconcile":
