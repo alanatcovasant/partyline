@@ -12,7 +12,7 @@ import time
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
-from starlette.responses import StreamingResponse
+from starlette.responses import Response, StreamingResponse
 
 from . import __build_host__, __build_timestamp__, __git_commit__, __version__, db
 from .auth import resolve_author
