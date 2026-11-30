@@ -14,6 +14,10 @@ ENDPOINT_NAME="${ENDPOINT_NAME:-projects/partyline/branches/production/endpoints
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$ROOT"
 
+if [ -d "$ROOT/.venv/bin" ]; then
+  export PATH="$ROOT/.venv/bin:$PATH"
+fi
+
 echo "==> 0/3 Stamping build version"
 BUILD_TS="$(date -u +%Y%m%d.%H%M)"
 GIT_COMMIT="$(git rev-parse --short=8 HEAD 2>/dev/null || echo 'unknown')"
