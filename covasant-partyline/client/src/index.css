@@ -1580,3 +1580,263 @@ ul { list-style: none; margin: 0; padding: 0; }
   text-align: center;
   margin: 1rem 0;
 }
+
+/* Folder Progress & Backlog board */
+.progress-header-row {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  margin-bottom: 0.75rem;
+}
+.progress-status-pills {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+  margin: 0.6rem 0;
+}
+.progress-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.4rem;
+  padding: 0.28rem 0.65rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: var(--bg);
+  color: var(--fg);
+  font: inherit;
+  font-size: 0.82rem;
+  cursor: pointer;
+  transition: background 0.12s, border-color 0.12s;
+}
+.progress-pill:hover {
+  border-color: var(--muted);
+}
+.progress-pill.active {
+  background: var(--accent);
+  color: #ffffff;
+  border-color: var(--accent);
+  font-weight: 600;
+}
+.progress-pill-count {
+  font-size: 0.75em;
+  opacity: 0.85;
+  font-variant-numeric: tabular-nums;
+}
+.progress-filters input,
+.progress-filters select {
+  background: var(--bg);
+  color: var(--fg);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.3rem 0.5rem;
+  font: inherit;
+  font-size: 0.85rem;
+}
+.progress-match-count {
+  font-size: 0.82rem;
+  margin-left: auto;
+}
+.progress-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.85em;
+}
+.progress-table th {
+  text-align: left;
+  color: var(--muted);
+  font-weight: 500;
+  font-size: 0.9em;
+  padding: 0.4rem 0.6rem 0.4rem 0.4rem;
+  border-bottom: 1px solid var(--line);
+  white-space: nowrap;
+}
+.progress-table td {
+  padding: 0.5rem 0.6rem 0.5rem 0.4rem;
+  border-bottom: 1px solid var(--line);
+  vertical-align: top;
+}
+.progress-row {
+  cursor: pointer;
+  transition: background 0.1s;
+}
+.progress-row:hover {
+  background: rgba(127, 127, 127, 0.06);
+}
+.progress-row-selected {
+  background: rgba(37, 99, 235, 0.08);
+}
+.progress-row-selected:hover {
+  background: rgba(37, 99, 235, 0.11);
+}
+.progress-task-toggle {
+  display: inline-flex;
+  align-items: flex-start;
+  gap: 0.4rem;
+  background: none;
+  border: none;
+  padding: 0;
+  margin: 0;
+  color: var(--fg);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.progress-task-toggle:hover {
+  color: var(--accent);
+}
+.progress-chevron {
+  display: inline-block;
+  width: 0.9rem;
+  flex-shrink: 0;
+  color: var(--muted);
+}
+.progress-issue-sub {
+  margin-left: 1.3rem;
+  font-size: 0.85em;
+}
+.progress-summary-cell {
+  max-width: 38ch;
+  overflow-wrap: anywhere;
+}
+.progress-time-cell {
+  white-space: nowrap;
+  color: var(--muted);
+  font-size: 0.9em;
+}
+.progress-status-badge {
+  display: inline-block;
+  font-size: 0.72rem;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.03em;
+  padding: 0.12rem 0.48rem;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  background: rgba(127, 127, 127, 0.1);
+  color: var(--fg);
+  white-space: nowrap;
+}
+.progress-status-active {
+  background: rgba(2, 132, 199, 0.15);
+  border-color: rgba(2, 132, 199, 0.4);
+  color: #0284c7;
+}
+.progress-status-blocked {
+  background: rgba(220, 38, 38, 0.14);
+  border-color: rgba(220, 38, 38, 0.4);
+  color: #dc2626;
+}
+.progress-status-queued {
+  background: rgba(217, 119, 6, 0.14);
+  border-color: rgba(217, 119, 6, 0.35);
+  color: #b45309;
+}
+.progress-status-done {
+  background: rgba(22, 163, 74, 0.14);
+  border-color: rgba(22, 163, 74, 0.4);
+  color: #16a34a;
+}
+.progress-status-cancelled {
+  background: rgba(100, 116, 139, 0.12);
+  border-color: rgba(100, 116, 139, 0.35);
+  color: var(--muted);
+}
+.progress-detail-row > td {
+  padding: 0;
+  border-bottom: 1px solid var(--line);
+  background: var(--bg);
+}
+.progress-detail-panel {
+  padding: 0.9rem 1rem 1rem 1.6rem;
+  border-left: 3px solid var(--accent);
+}
+.progress-detail-header {
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 0.75rem;
+  flex-wrap: wrap;
+  padding-bottom: 0.65rem;
+  border-bottom: 1px solid var(--line);
+}
+.progress-detail-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+  align-items: center;
+  font-size: 0.9em;
+}
+.progress-detail-actions {
+  display: flex;
+  gap: 0.4rem;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.btn-done-action {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.45);
+}
+.btn-cancel-action {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.45);
+}
+.progress-history-section {
+  margin-top: 0.7rem;
+}
+.progress-history-section h4 {
+  margin: 0 0 0.5rem;
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}
+.progress-history-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.55rem;
+}
+.progress-history-item {
+  background: var(--card);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 0.55rem 0.75rem;
+}
+.progress-history-head {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-wrap: wrap;
+}
+.progress-history-summary {
+  font-weight: 500;
+}
+.progress-history-meta {
+  margin-left: auto;
+  font-size: 0.85em;
+  white-space: nowrap;
+}
+.progress-history-details {
+  margin: 0.45rem 0 0;
+  padding: 0.5rem 0.65rem;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.84em;
+  line-height: 1.45;
+}
+.progress-history-older {
+  margin-top: 0.35rem;
+}
+.progress-history-older summary {
+  cursor: pointer;
+  color: var(--muted);
+  font-size: 0.85em;
+}
