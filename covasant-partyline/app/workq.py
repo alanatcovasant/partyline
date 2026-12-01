@@ -246,7 +246,8 @@ def next_item(body: Next) -> dict:
         conn.commit()
     for unit in form_clusters(ready)[:25]:
         ok, _rows, _blocker = db.claim_targets(
-            body.agent_id, unit[0]["repo"], body.branch, [("issue:" + m["source_ref"], "issue") for m in unit],
+            body.agent_id, unit[0]["repo"], body.branch,
+            [("issue:" + m["source_ref"].lower(), "issue") for m in unit],
             "exclusive", "work next", WORK_TTL_SECONDS)
         if ok:
             with db.get_pool().connection() as conn:

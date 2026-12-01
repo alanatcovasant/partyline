@@ -273,7 +273,7 @@ class ClaimWorkItemRequest(BaseModel):
 
 class ReleaseRequest(BaseModel):
     agent_id: str
-    repo: str
+    repo: str | None = None
     resource_path: str
 
     @field_validator("resource_path")
