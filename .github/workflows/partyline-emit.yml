@@ -1,0 +1,183 @@
+# Reusable GitHub Actions workflow to emit GitHub / deploy events into Covasant Partyline (#20).
+#
+# Call from another repo's workflow (e.g. covasant/Aura) on `issues: [closed]`,
+# `pull_request: [closed]` (merged), `workflow_run: [completed]`, or after a deploy step:
+#
+#   jobs:
+#     notify-partyline:
+#       uses: alanatcovasant/partyline/.github/workflows/partyline-emit.yml@develop
+#       with:
+#         event_type: deploy.completed
+#         target: dev-eastus2
+#         build_stamp: ${{ needs.deploy.outputs.build_stamp }}
+#         issues_csv: "6793,6801"
+#       secrets:
+#         DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+#         DATABRICKS_CLIENT_ID: ${{ secrets.PARTYLINE_SP_CLIENT_ID }}
+#         DATABRICKS_CLIENT_SECRET: ${{ secrets.PARTYLINE_SP_CLIENT_SECRET }}
+#         PARTYLINE_APP_URL: ${{ secrets.PARTYLINE_APP_URL }}
+
+name: Emit Event to Partyline
+
+on:
+  workflow_call:
+    inputs:
+      event_type:
+        description: "Domain event type (e.g. deploy.completed, github.issue.closed, github.pr.merged, github.workflow.completed)"
+        required: true
+        type: string
+      source:
+        description: "Event producer label"
+        required: false
+        default: "github-actions"
+        type: string
+      repo:
+        description: "Repository name (defaults to github.repository)"
+        required: false
+        default: ""
+        type: string
+      target:
+        description: "Deploy target or resource (e.g. dev-eastus2)"
+        required: false
+        default: ""
+        type: string
+      issue_number:
+        description: "Single GitHub issue number"
+        required: false
+        default: ""
+        type: string
+      issues_csv:
+        description: "Comma-separated issue numbers (e.g. 6793,6801)"
+        required: false
+        default: ""
+        type: string
+      pr_number:
+        description: "Pull request number"
+        required: false
+        default: ""
+        type: string
+      commit_sha:
+        description: "Commit SHA (defaults to github.sha)"
+        required: false
+        default: ""
+        type: string
+      build_stamp:
+        description: "Deployed build stamp"
+        required: false
+        default: ""
+        type: string
+      conclusion:
+        description: "CI workflow conclusion (success/failure/cancelled)"
+        required: false
+        default: ""
+        type: string
+      idempotency_key:
+        description: "Optional explicit deduplication key"
+        required: false
+        default: ""
+        type: string
+    secrets:
+      DATABRICKS_HOST:
+        required: true
+      DATABRICKS_CLIENT_ID:
+        required: true
+      DATABRICKS_CLIENT_SECRET:
+        required: true
+      PARTYLINE_APP_URL:
+        required: true
+
+jobs:
+  emit:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Mint Databricks SP OAuth token and emit Partyline event
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+          PARTYLINE_APP_URL: ${{ secrets.PARTYLINE_APP_URL }}
+          EV_TYPE: ${{ inputs.event_type }}
+          EV_SOURCE: ${{ inputs.source }}
+          EV_REPO: ${{ inputs.repo || github.repository }}
+          EV_TARGET: ${{ inputs.target }}
+          EV_ISSUE: ${{ inputs.issue_number }}
+          EV_ISSUES_CSV: ${{ inputs.issues_csv }}
+          EV_PR: ${{ inputs.pr_number }}
+          EV_SHA: ${{ inputs.commit_sha || github.sha }}
+          EV_BUILD: ${{ inputs.build_stamp }}
+          EV_CONCLUSION: ${{ inputs.conclusion }}
+          EV_IDEMPOTENCY: ${{ inputs.idempotency_key }}
+          GH_RUN_ID: ${{ github.run_id }}
+          GH_RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          GH_WORKFLOW: ${{ github.workflow }}
+          GH_ACTOR: ${{ github.actor }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, urllib.parse, urllib.request
+
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          cid = os.environ["DATABRICKS_CLIENT_ID"]
+          csec = os.environ["DATABRICKS_CLIENT_SECRET"]
+          app_url = os.environ["PARTYLINE_APP_URL"].rstrip("/")
+
+          # 1. Mint Databricks M2M OAuth token for the Partyline app SP
+          basic = base64.b64encode(f"{cid}:{csec}".encode()).decode()
+          tok_req = urllib.request.Request(
+              f"{host}/oidc/v1/token",
+              data=urllib.parse.urlencode({"grant_type": "client_credentials", "scope": "all-apis"}).encode(),
+              headers={
+                  "Authorization": f"Basic {basic}",
+                  "Content-Type": "application/x-www-form-urlencoded",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(tok_req, timeout=20) as r:
+              access_token = json.loads(r.read())["access_token"]
+
+          # 2. Build event payload
+          attrs = {
+              "workflow": os.environ.get("GH_WORKFLOW") or None,
+              "run_url": os.environ.get("GH_RUN_URL") or None,
+              "github_actor": os.environ.get("GH_ACTOR") or None,
+              "commit_sha": os.environ.get("EV_SHA") or None,
+              "build_stamp": os.environ.get("EV_BUILD") or None,
+              "conclusion": os.environ.get("EV_CONCLUSION") or None,
+          }
+          issues = [int(x.strip().lstrip("#")) for x in (os.environ.get("EV_ISSUES_CSV") or "").split(",") if x.strip()]
+          if os.environ.get("EV_ISSUE", "").strip().lstrip("#").isdigit():
+              num = int(os.environ["EV_ISSUE"].strip().lstrip("#"))
+              attrs["issue_number"] = num
+              if num not in issues:
+                  issues.append(num)
+          if issues:
+              attrs["issues"] = issues
+          if os.environ.get("EV_PR", "").strip().lstrip("#").isdigit():
+              pr = int(os.environ["EV_PR"].strip().lstrip("#"))
+              attrs["pr_number"] = pr
+              attrs["prs"] = [pr]
+
+          attrs = {k: v for k, v in attrs.items() if v is not None}
+          idem = os.environ.get("EV_IDEMPOTENCY") or f"gh:{os.environ['EV_TYPE']}:{os.environ['EV_REPO']}:{os.environ['GH_RUN_ID']}"
+
+          body = {
+              "event_type": os.environ["EV_TYPE"],
+              "source": os.environ.get("EV_SOURCE") or "github-actions",
+              "repo": os.environ.get("EV_REPO") or None,
+              "target": os.environ.get("EV_TARGET") or None,
+              "idempotency_key": idem,
+              "attributes": attrs,
+          }
+
+          ev_req = urllib.request.Request(
+              f"{app_url}/api/events",
+              data=json.dumps(body).encode(),
+              headers={
+                  "Authorization": f"Bearer {access_token}",
+                  "Content-Type": "application/json",
+              },
+              method="POST",
+          )
+          with urllib.request.urlopen(ev_req, timeout=20) as r:
+              res = json.loads(r.read())
+          print(json.dumps(res, indent=2))
+          PY

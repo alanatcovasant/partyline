@@ -377,8 +377,9 @@ CREATE TABLE IF NOT EXISTS claims (
     resource_type TEXT,
     claim_scope   TEXT        NOT NULL DEFAULT 'exclusive',
     reason        TEXT,
-    expires_at    TIMESTAMPTZ NOT NULL,
-    created_at    TIMESTAMPTZ NOT NULL DEFAULT now()
+    expires_at         TIMESTAMPTZ NOT NULL,
+    created_at         TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expiry_notified_at TIMESTAMPTZ
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ux_claims_path
     ON claims (resource_path);
@@ -677,6 +678,7 @@ _MIGRATIONS = [
     )""",
     "CREATE INDEX IF NOT EXISTS idx_event_subs_active ON event_subscriptions (event_type, expires_at) WHERE status = 'active'",
     "CREATE INDEX IF NOT EXISTS idx_event_subs_agent ON event_subscriptions (agent_id, status)",
+    "ALTER TABLE claims ADD COLUMN IF NOT EXISTS expiry_notified_at TIMESTAMPTZ",
 ]
 
 
@@ -1525,7 +1527,8 @@ def claim_targets(
                              claim_scope = EXCLUDED.claim_scope,
                              reason = EXCLUDED.reason,
                              created_at = now(),
-                             expires_at = EXCLUDED.expires_at
+                             expires_at = EXCLUDED.expires_at,
+                             expiry_notified_at = NULL
                        RETURNING {_CLAIM_COLS}""",
                     (agent_id, repo, branch, path, rtype, claim_scope, reason, ttl_seconds),
                 ).fetchone()

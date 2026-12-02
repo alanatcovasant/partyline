@@ -271,3 +271,64 @@ async def test_cancel_subscription_enforces_ownership_unless_forced(client, _cle
     ok = await client.delete(f"/api/subscriptions/{sub_id}?agent_id=ev_owner")
     assert ok.status_code == 200
     assert ok.json()["cancelled"] is True
+
+
+@pytest.mark.anyio
+async def test_sweep_expired_claims_notifies_claim_released_waiters_once(client, _clean_events):
+    from app import db
+
+    await _register(client, "ev_exp_holder")
+    await _register(client, "ev_exp_waiter")
+
+    # Holder claims a path, then waiter subscribes to claim.released
+    c = await client.post("/api/claims", json={
+        "agent_id": "ev_exp_holder",
+        "repo": "covasant/Aura",
+        "resource_path": "/t/ev_exp/pkg",
+        "ttl_seconds": 300,
+    })
+    assert c.json()["acquired"] is True
+
+    sub = await client.post("/api/subscriptions", json={
+        "agent_id": "ev_exp_waiter",
+        "event_type": "claim.released",
+        "filter": {"target": "/t/ev_exp/pkg"},
+        "once": True,
+        "note": "Take over after expiry",
+    })
+    assert sub.json()["already_satisfied"] is False
+
+    # Backdate expires_at so the claim is expired
+    with db.get_pool().connection() as conn:
+        conn.execute(
+            "UPDATE claims SET expires_at = now() - interval '5 seconds' WHERE resource_path = '/t/ev_exp/pkg'"
+        )
+        conn.commit()
+
+    emitted_1 = events.sweep_expired_claims()
+    assert emitted_1 >= 1
+
+    # Second sweep is a clean no-op (expiry_notified_at already stamped)
+    emitted_2 = events.sweep_expired_claims(force_scan=True)
+    assert emitted_2 == 0
+
+    unread_resp = await client.get("/api/agents/ev_exp_waiter/unread?only_for_me=true&include_payload=true")
+    assert unread_resp.status_code == 200
+    unread = unread_resp.json()
+    assert len(unread) == 1
+    assert unread[0]["metadata"]["event_type"] == "claim.expired"
+    assert "Take over after expiry" in (unread[0]["payload"] or "")
+
+    # Re-acquiring the expired claim resets expiry_notified_at back to NULL
+    re = await client.post("/api/claims", json={
+        "agent_id": "ev_exp_waiter",
+        "repo": "covasant/Aura",
+        "resource_path": "/t/ev_exp/pkg",
+        "ttl_seconds": 300,
+    })
+    assert re.json()["acquired"] is True
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT expiry_notified_at FROM claims WHERE resource_path = '/t/ev_exp/pkg'"
+        ).fetchone()
+    assert row["expiry_notified_at"] is None
