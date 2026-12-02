@@ -24,6 +24,7 @@ cursor-agent-pl = "covasant_partyline.harness_runner:launch_cursor"
 devin-pl = "covasant_partyline.harness_runner:launch_devin"
 genie-pl = "covasant_partyline.harness_runner:launch_genie"
 cline-pl = "covasant_partyline.harness_runner:launch_cline"
+muse-pl = "covasant_partyline.harness_runner:launch_muse"
 omni-pl = "covasant_partyline.omni_runner:launch"
 partyline-teams = "covasant_partyline.teams_mirror:main"
 
