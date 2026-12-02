@@ -104,8 +104,31 @@ if TOKEN:
     s, _ = call("GET", f"/api/vq/items?target={tgt}", auth=False)
     check("NEG: an unauthenticated call is refused", s in (401, 403), str(s))
 
+# --- retire (#24): disposition leaves the serving set, history is kept ---
+s, r2 = call("POST", "/api/vq/items", {"issue_ref": f"zz/vq#{n + 1}", "target": tgt, "agent_id": a})
+ref2 = r2["issue_ref"]
+call("POST", "/api/vq/runs", {"issue_ref": ref2, "target": tgt, "agent_id": a, "exit_code": 0})  # self_reported, no script
+s, _ = call("POST", "/api/vq/retire", {"issue_ref": ref2, "target": tgt, "agent_id": a, "reason": "already-validated",
+                                       "evidence_url": "not-a-url"})
+check("NEG: retire refuses a non-URL evidence link (422)", s == 422, str(s))
+s, rr = call("POST", "/api/vq/retire", {"issue_ref": ref2, "target": tgt, "agent_id": a, "reason": "already-validated",
+                                        "evidence_url": "https://github.com/o/r/issues/1#issuecomment-1"})
+check("retire moves a self_reported item to retired", s == 200 and rr["state"] == "retired", f"{s} {rr}")
+s, lst = call("GET", f"/api/vq/items?target={tgt}&state=retired")
+check("list filters by retired", s == 200 and [i["issue_ref"] for i in lst] == [ref2], f"{s} {lst}")
+s, sh2 = call("GET", f"/api/vq/show?issue_ref={ref2.replace('#', '%23')}&target={tgt}")
+check("show keeps runs and dispositions after retire", s == 200 and len(sh2["runs"]) == 1 and len(sh2["dispositions"]) == 1, f"{s} {sh2}")
+s, _ = call("POST", "/api/vq/claim", {"agent_id": b, "target": tgt, "issue_ref": ref2})
+check("NEG: a retired item cannot be claimed by name (409)", s == 409, str(s))
+ref3 = f"zz/vq#{n + 2}"
+call("POST", "/api/vq/items", {"issue_ref": ref3, "target": tgt, "agent_id": a, "script": "echo ok"})
+call("POST", "/api/vq/runs", {"issue_ref": ref3, "target": tgt, "agent_id": a, "exit_code": 0, "executed": True})
+s, _ = call("POST", "/api/vq/retire", {"issue_ref": ref3, "target": tgt, "agent_id": a, "reason": "done",
+                                       "evidence_url": "https://example.com/e"})
+check("NEG: a validated item has nothing to retire (409)", s == 409, str(s))
+
 s, pr = call("DELETE", f"/api/vq/items?target={tgt}")
-check("cleanup: purge removes the test target's items", s == 200 and pr["deleted_items"] == 1, f"{s} {pr}")
+check("cleanup: purge removes the test target's items", s == 200 and pr["deleted_items"] == 3, f"{s} {pr}")
 s, left = call("GET", f"/api/vq/items?target={tgt}")
 check("cleanup: nothing left on the test target", s == 200 and left == [], f"{s} {left}")
 s, _ = call("DELETE", "/api/vq/items?target=dev-eastus2")

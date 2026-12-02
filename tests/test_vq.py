@@ -3,7 +3,7 @@ from uuid import uuid4
 import pytest
 from pydantic import ValidationError
 
-from app.vq import Claim, Enqueue, Run
+from app.vq import Claim, Enqueue, Retire, Run
 
 
 def test_bad_refs_targets_and_exit_codes_are_refused():
@@ -16,6 +16,11 @@ def test_bad_refs_targets_and_exit_codes_are_refused():
         with pytest.raises(ValidationError):
             Run(**ok, exit_code=code)
     assert Claim(agent_id="a", target=" Dev-EastUS2 ").target == "dev-eastus2"
+    # retire needs a reason and a real evidence URL
+    Retire(**ok, reason="already validated externally", evidence_url="https://example.com/evidence")
+    for bad in ({"reason": ""}, {"evidence_url": ""}, {"evidence_url": "not-a-url"}, {"evidence_url": "ftp://x/y"}):
+        with pytest.raises(ValidationError):
+            Retire(**{**ok, "reason": "r", "evidence_url": "https://example.com/e", **bad})
 
 
 @pytest.mark.anyio
@@ -76,6 +81,75 @@ async def test_lifecycle_evidence_binding_and_claims(client):
         assert [i["issue_ref"] for i in (await client.get("/api/vq/items", params={"target": tgt, "state": "failed"})).json()] == [mine]
         assert (await client.get("/api/vq/items", params={"target": tgt, "state": "bogus"})).status_code == 409
         assert (await client.get("/api/vq/show", params={"issue_ref": "zz/vq#1", "target": tgt})).status_code == 404
+    finally:
+        with db.get_pool().connection() as conn:
+            conn.execute("DELETE FROM vq_items WHERE target=%s", (tgt,))
+            conn.execute("DELETE FROM agents WHERE agent_id = ANY(%s)", ([a, b],))
+            conn.commit()
+
+
+@pytest.mark.anyio
+async def test_retire_removes_item_from_serving_set_without_deleting_history(client):
+    from app import db
+
+    sfx = uuid4().hex[:8]
+    a, b, tgt = f"vqr_a_{sfx}", f"vqr_b_{sfx}", f"zz-vqr-{sfx}"
+    ref = f"zz/vqr#{int(sfx[:6], 16)}"
+    other = f"zz/vqr#{int(sfx[2:], 16)}"
+    for agent in (a, b):
+        await client.post("/api/agents", json={"agent_id": agent, "owner": "test", "repo": "test"})
+
+    async def post(path, **kw):
+        return await client.post(f"/api/vq/{path}", json=kw)
+
+    try:
+        await post("items", issue_ref=ref, target=tgt, agent_id=a)  # no script: cannot be executed
+        await post("items", issue_ref=other, target=tgt, agent_id=a, script="echo ok")
+        mine = (await post("claim", agent_id=a, target=tgt)).json()["issue_ref"]
+        assert mine == ref
+        s = (await post("runs", issue_ref=ref, target=tgt, agent_id=a, exit_code=0)).json()
+        assert s["state"] == "self_reported"  # the #24 trap: self_reported re-serves forever
+
+        # NEGATIVE: missing / non-URL evidence is refused by validation (422)
+        assert (await client.post("/api/vq/retire", json={"issue_ref": ref, "target": tgt, "agent_id": a, "reason": "done"})).status_code == 422
+        assert (await post("retire", issue_ref=ref, target=tgt, agent_id=a, reason="done", evidence_url="not-a-url")).status_code == 422
+
+        # POSITIVE: retire with evidence -> retired, claim released, history kept
+        op = str(uuid4())
+        body = {"issue_ref": ref, "target": tgt, "agent_id": a, "reason": "already-validated",
+                "evidence_url": "https://github.com/o/r/issues/1#issuecomment-1", "operation_id": op}
+        r = await client.post("/api/vq/retire", json=body)
+        assert r.status_code == 200 and r.json()["state"] == "retired" and r.json()["retired_by"] == a, r.text
+        # idempotent retry; reuse with different input is refused
+        assert (await client.post("/api/vq/retire", json=body)).status_code == 200
+        assert (await client.post("/api/vq/retire", json={**body, "reason": "other"})).status_code == 409
+        # already retired is refused for a fresh operation
+        assert (await post("retire", issue_ref=ref, target=tgt, agent_id=a, reason="again",
+                           evidence_url="https://example.com/e")).status_code == 409
+
+        # retired leaves the serving set: next hands out the other item, by-name claim is refused
+        nxt = (await post("claim", agent_id=b, target=tgt)).json()
+        assert nxt["issue_ref"] == other
+        assert (await post("claim", agent_id=a, target=tgt, issue_ref=ref)).status_code == 409
+        assert [i["issue_ref"] for i in (await client.get("/api/vq/items", params={"target": tgt, "state": "retired"})).json()] == [ref]
+        shown = (await client.get("/api/vq/show", params={"issue_ref": ref, "target": tgt})).json()
+        assert shown["state"] == "retired" and len(shown["runs"]) == 1 and len(shown["dispositions"]) == 1
+        assert shown["dispositions"][0]["evidence_url"].endswith("issuecomment-1")
+
+        # a run recorded after retirement supersedes the disposition (reopens the item)
+        reopened = (await post("runs", issue_ref=ref, target=tgt, agent_id=a, exit_code=1, executed=True)).json()
+        assert reopened["state"] == "failed"
+        # NEGATIVE: failed needs allow_failed; POSITIVE: with it, retired again
+        assert (await post("retire", issue_ref=ref, target=tgt, agent_id=a, reason="give up",
+                           evidence_url="https://example.com/e")).status_code == 409
+        r = await post("retire", issue_ref=ref, target=tgt, agent_id=a, reason="give up",
+                       evidence_url="https://example.com/e", allow_failed=True)
+        assert r.status_code == 200 and r.json()["state"] == "retired"
+
+        # NEGATIVE: a validated item has nothing to retire
+        await post("runs", issue_ref=other, target=tgt, agent_id=b, exit_code=0, executed=True)
+        assert (await post("retire", issue_ref=other, target=tgt, agent_id=b, reason="done",
+                           evidence_url="https://example.com/e")).status_code == 409
     finally:
         with db.get_pool().connection() as conn:
             conn.execute("DELETE FROM vq_items WHERE target=%s", (tgt,))
