@@ -31,7 +31,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import handoff, progress, sprint, vq, workq
+from . import events, handoff, progress, sprint, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -602,6 +602,58 @@ async def list_claims() -> list[dict]:
     rows = await run_in_threadpool(db.list_claims)
     log.info("list_claims returned=%s", len(rows))
     return rows
+
+
+# --------------------------------------------------------------------------- #
+# Event Subscriptions & Dependency Notifications (#20)
+# --------------------------------------------------------------------------- #
+
+
+@router.post("/subscriptions")
+async def create_subscription(body: events.SubscriptionCreate) -> dict:
+    try:
+        return await run_in_threadpool(events.subscribe, body)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc))
+
+
+@router.get("/subscriptions")
+async def get_subscriptions(
+    agent_id: str | None = None,
+    status: str | None = Query("active"),
+    event_type: str | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+) -> list[dict]:
+    return await run_in_threadpool(events.list_subscriptions, agent_id, status, event_type, limit)
+
+
+@router.delete("/subscriptions/{sub_id}")
+async def delete_subscription(
+    sub_id: UUID,
+    agent_id: str | None = None,
+    force: bool = False,
+) -> dict:
+    try:
+        return await run_in_threadpool(events.cancel_subscription, sub_id, agent_id, force)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+
+
+@router.post("/events")
+async def emit_event(body: events.EventEmit) -> dict:
+    return await run_in_threadpool(events.emit, body)
+
+
+@router.get("/events")
+async def get_events(
+    event_type: str | None = None,
+    target: str | None = None,
+    repo: str | None = None,
+    limit: int = Query(50, ge=1, le=500),
+) -> list[dict]:
+    return await run_in_threadpool(events.list_events, event_type, target, repo, limit)
 
 
 @router.get("/metrics")

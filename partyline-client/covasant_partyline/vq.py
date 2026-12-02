@@ -52,7 +52,12 @@ def command(args):
     if act == "enqueue":
         body = {"issue_ref": args.issue, "target": args.target, "agent_id": agent,
                 "script": args.script, "proc": args.proc, "pr": args.pr}
-        return _out(cli._request("POST", args.url, "/api/vq/items", body))
+        res = cli._request("POST", args.url, "/api/vq/items", body)
+        if getattr(args, "watch", False):
+            from . import events as _events
+
+            res = {**res, "watch_subscription": _events.subscribe_vq_deploy_watch(args.url, agent, args.issue, args.target)}
+        return _out(res)
     if act == "next":
         item = cli._request("POST", args.url, "/api/vq/claim",
                             {"agent_id": agent, "target": args.target, "issue_ref": args.issue})
@@ -92,6 +97,8 @@ def add_parser(sub):
             p.add_argument("--script", help="Validation command, run by `vq run`")
             p.add_argument("--proc", help="Path to the per-issue procedure file")
             p.add_argument("--pr")
+            p.add_argument("--watch", action="store_true",
+                           help="Auto-subscribe to deploy.completed for this target + issue")
         if action == "record":
             p.add_argument("--exit-code", type=int, required=True, choices=(0, 1, 2),
                            help="0 PASS, 1 FAIL, 2 INCONCLUSIVE (self-reported: cannot validate)")

@@ -491,6 +491,56 @@ async def list_claims() -> list[dict]:
     return rows
 
 
+@mcp.tool()
+async def subscribe_event(
+    agent_id: str,
+    event_type: str,
+    filter: dict | None = None,
+    once: bool = True,
+    ttl_seconds: int = 86400,
+    note: str | None = None,
+    check_satisfied: bool = True,
+) -> dict:
+    """Subscribe an agent to be notified when a domain event occurs (claim.released, deploy.completed, sprint.event, github.issue.closed, etc.)."""
+    from . import events
+
+    body = events.SubscriptionCreate(
+        agent_id=agent_id,
+        event_type=event_type,
+        filter=filter or {},
+        once=once,
+        ttl_seconds=ttl_seconds,
+        note=note,
+        check_satisfied=check_satisfied,
+    )
+    return await run_in_threadpool(events.subscribe, body)
+
+
+@mcp.tool()
+async def list_subscriptions(
+    agent_id: str | None = None,
+    status: str = "active",
+    event_type: str | None = None,
+) -> list[dict]:
+    """List event subscriptions (defaults to active subscriptions)."""
+    from . import events
+
+    return await run_in_threadpool(events.list_subscriptions, agent_id, status, event_type)
+
+
+@mcp.tool()
+async def cancel_subscription(
+    subscription_id: str,
+    agent_id: str | None = None,
+    force: bool = False,
+) -> dict:
+    """Cancel an active event subscription by UUID."""
+    from uuid import UUID
+    from . import events
+
+    return await run_in_threadpool(events.cancel_subscription, UUID(subscription_id), agent_id, force)
+
+
 @mcp.prompt()
 def onboard_me(agent_id: str, owner: str = "", repo: str = "") -> str:
     """Walk this agent through joining the Partyline for the first time."""

@@ -256,14 +256,28 @@ def next_item(body: Next) -> dict:
 
 
 def release(body: Release) -> dict:
-    from . import db
+    from . import db, events
 
     with db.get_pool().connection() as conn:
         _registered(conn, body.agent_id)
-        n = conn.execute("DELETE FROM claims WHERE lower(resource_path) = lower(%s) AND agent_id = %s",
-                         ("issue:" + body.issue_ref, body.agent_id)).rowcount
+        rows = conn.execute(
+            "DELETE FROM claims WHERE lower(resource_path) = lower(%s) AND agent_id = %s RETURNING repo, resource_path",
+            ("issue:" + body.issue_ref, body.agent_id),
+        ).fetchall()
         conn.commit()
-    return {"issue_ref": body.issue_ref, "released": bool(n)}
+    for row in rows:
+        events.emit_internal(
+            "claim.released",
+            source="partyline.workq",
+            repo=row["repo"],
+            target=row["resource_path"],
+            attributes={
+                "resource_path": row["resource_path"],
+                "released_by": body.agent_id,
+                "actor_agent_id": body.agent_id,
+            },
+        )
+    return {"issue_ref": body.issue_ref, "released": bool(rows)}
 
 
 def list_items(repo: str | None = None, state: str | None = None, limit: int = 200) -> list[dict]:

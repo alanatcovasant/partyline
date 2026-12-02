@@ -310,6 +310,46 @@ def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]
             )
 
         conn.commit()
+
+    from . import events
+
+    ev_attrs = {
+        "sprint_number": sprint_number,
+        "issue_number": event.issue_number,
+        "issue": event.issue_number,
+        "sprint_event_type": event.event_type,
+        "pr_number": event.pr_number,
+        "commit_sha": event.commit_sha,
+        "target": event.deploy_target,
+        "build_stamp": event.build_stamp,
+        "result": event.result,
+        "evidence_url": event.evidence_url,
+        "actor_agent_id": event.agent_id,
+    }
+    events.emit_internal(
+        "sprint.event",
+        source="partyline.sprint",
+        repo=event.repo,
+        target=event.deploy_target,
+        attributes={k: v for k, v in ev_attrs.items() if v is not None},
+    )
+    if event.event_type == "deployed":
+        deploy_attrs = {
+            "sprint_number": sprint_number,
+            "issue_number": event.issue_number,
+            "issues": [event.issue_number],
+            "pr_number": event.pr_number,
+            "commit_sha": event.commit_sha,
+            "build_stamp": event.build_stamp,
+            "actor_agent_id": event.agent_id,
+        }
+        events.emit_internal(
+            "deploy.completed",
+            source="partyline.sprint",
+            repo=event.repo,
+            target=event.deploy_target,
+            attributes={k: v for k, v in deploy_attrs.items() if v is not None},
+        )
     return {"event": dict(event_row), "idempotent": False}
 
 

@@ -447,6 +447,40 @@ CREATE INDEX IF NOT EXISTS idx_sprint_items_stage
 CREATE INDEX IF NOT EXISTS idx_sprint_items_origin
     ON sprint_items (sprint_number, origin);
 
+CREATE TABLE IF NOT EXISTS domain_events (
+    id              BIGSERIAL PRIMARY KEY,
+    event_type      TEXT        NOT NULL,
+    source          TEXT        NOT NULL,
+    idempotency_key TEXT,
+    repo            TEXT,
+    target          TEXT,
+    attributes      JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_domain_events_type_time
+    ON domain_events (event_type, created_at DESC);
+CREATE UNIQUE INDEX IF NOT EXISTS ux_domain_events_idempotency
+    ON domain_events (idempotency_key) WHERE idempotency_key IS NOT NULL;
+
+CREATE TABLE IF NOT EXISTS event_subscriptions (
+    id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+    agent_id        TEXT        NOT NULL REFERENCES agents(agent_id),
+    event_type      TEXT        NOT NULL,
+    filter          JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    once            BOOLEAN     NOT NULL DEFAULT true,
+    notify_self     BOOLEAN     NOT NULL DEFAULT false,
+    note            TEXT,
+    status          TEXT        NOT NULL DEFAULT 'active',
+    fire_count      INTEGER     NOT NULL DEFAULT 0,
+    expires_at      TIMESTAMPTZ NOT NULL,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_fired_at   TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS idx_event_subs_active
+    ON event_subscriptions (event_type, expires_at) WHERE status = 'active';
+CREATE INDEX IF NOT EXISTS idx_event_subs_agent
+    ON event_subscriptions (agent_id, status);
+
 """
 
 # Native Lakehouse Sync (wal2delta CDC -> UC Delta SCD2 history) requires REPLICA
@@ -614,6 +648,35 @@ _MIGRATIONS = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_items_sprint_repo_issue ON sprint_items (sprint_number, repo, issue_number)",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_stage ON sprint_items (sprint_number, stage)",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_origin ON sprint_items (sprint_number, origin)",
+    # Event subscriptions & dependency notifications (#20)
+    """CREATE TABLE IF NOT EXISTS domain_events (
+        id              BIGSERIAL PRIMARY KEY,
+        event_type      TEXT        NOT NULL,
+        source          TEXT        NOT NULL,
+        idempotency_key TEXT,
+        repo            TEXT,
+        target          TEXT,
+        attributes      JSONB       NOT NULL DEFAULT '{}'::jsonb,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_domain_events_type_time ON domain_events (event_type, created_at DESC)",
+    "CREATE UNIQUE INDEX IF NOT EXISTS ux_domain_events_idempotency ON domain_events (idempotency_key) WHERE idempotency_key IS NOT NULL",
+    """CREATE TABLE IF NOT EXISTS event_subscriptions (
+        id              UUID        PRIMARY KEY DEFAULT gen_random_uuid(),
+        agent_id        TEXT        NOT NULL REFERENCES agents(agent_id),
+        event_type      TEXT        NOT NULL,
+        filter          JSONB       NOT NULL DEFAULT '{}'::jsonb,
+        once            BOOLEAN     NOT NULL DEFAULT true,
+        notify_self     BOOLEAN     NOT NULL DEFAULT false,
+        note            TEXT,
+        status          TEXT        NOT NULL DEFAULT 'active',
+        fire_count      INTEGER     NOT NULL DEFAULT 0,
+        expires_at      TIMESTAMPTZ NOT NULL,
+        created_at      TIMESTAMPTZ NOT NULL DEFAULT now(),
+        last_fired_at   TIMESTAMPTZ
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_event_subs_active ON event_subscriptions (event_type, expires_at) WHERE status = 'active'",
+    "CREATE INDEX IF NOT EXISTS idx_event_subs_agent ON event_subscriptions (agent_id, status)",
 ]
 
 
@@ -1512,12 +1575,26 @@ def release_resource(agent_id: str, repo: str | None, branch: str | None, resour
         row = conn.execute(
             f"""DELETE FROM claims
                 WHERE {match_sql} AND agent_id = %s
-                RETURNING id""",
+                RETURNING id, repo, resource_path""",
             (resource_path, agent_id),
         ).fetchone()
         conn.commit()
     released = row is not None
     log.info("release_resource agent_id=%s resource=%s released=%s", agent_id, resource_path, released)
+    if released:
+        from . import events
+
+        events.emit_internal(
+            "claim.released",
+            source="partyline.claims",
+            repo=row["repo"],
+            target=row["resource_path"],
+            attributes={
+                "resource_path": row["resource_path"],
+                "released_by": agent_id,
+                "actor_agent_id": agent_id,
+            },
+        )
     return released
 
 

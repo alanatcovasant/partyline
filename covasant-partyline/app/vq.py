@@ -113,7 +113,20 @@ def enqueue(body: Enqueue) -> dict:
         )
         row = _item(conn, body.issue_ref, body.target)
         conn.commit()
-        return row
+    from . import events
+
+    events.emit_internal(
+        "vq.ready",
+        source="partyline.vq",
+        target=body.target,
+        attributes={
+            "issue_ref": body.issue_ref,
+            "script": body.script,
+            "pr": body.pr,
+            "actor_agent_id": body.agent_id,
+        },
+    )
+    return row
 
 
 def claim(body: Claim) -> dict:

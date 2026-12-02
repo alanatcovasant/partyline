@@ -44,6 +44,7 @@ class MessageType(str, Enum):
     ack = "ack"
     escalation = "escalation"
     summary = "summary"
+    notification = "notification"
 
 
 class ClaimScope(str, Enum):
