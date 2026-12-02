@@ -55,6 +55,24 @@ type Claim = {
   reason?: string | null;
   expires_at: string;
 };
+type EventSubscription = {
+  id: string;
+  agent_id: string;
+  event_type: string;
+  filter: Record<string, unknown>;
+  once: boolean;
+  note?: string | null;
+  status: string;
+  fire_count: number;
+  expires_at: string;
+  created_at: string;
+};
+function fmtFilter(filter: Record<string, unknown>): string {
+  return Object.entries(filter || {})
+    .filter(([, v]) => v !== null && v !== undefined && v !== "")
+    .map(([k, v]) => `${k}=${String(v)}`)
+    .join(", ");
+}
 type Metrics = {
   total_messages: number;
   messages_last_1m: number;
@@ -1165,6 +1183,7 @@ export function App() {
   const [messages, setMessages] = useState<Message[]>([]);
   const [agents, setAgents] = useState<Agent[]>([]);
   const [claims, setClaims] = useState<Claim[]>([]);
+  const [subscriptions, setSubscriptions] = useState<EventSubscription[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [metricsAt, setMetricsAt] = useState<number | null>(null);
   // Client-side ring buffer of one sample per successful /api/metrics fetch. At the
@@ -1230,6 +1249,7 @@ export function App() {
       getJSON<Agent[]>("/api/agents").then(rows => setAgents(rows.sort((a, b) =>
         a.agent_id.localeCompare(b.agent_id, "en", { numeric: true, sensitivity: "base" }) || a.agent_id.localeCompare(b.agent_id, "en")))).catch(() => {});
       getJSON<Claim[]>("/api/claims").then(setClaims).catch(() => {});
+      getJSON<EventSubscription[]>("/api/subscriptions?status=active").then(setSubscriptions).catch(() => {});
       getJSON<Metrics>("/api/metrics").then((m) => { setMetrics(m); setMetricsAt(Date.now()); }).catch(() => {});
       getJSON<Diagnostics>("/api/diagnostics/agents?sample_size=25")
         .then(setDiag).catch(() => {});
@@ -1621,6 +1641,7 @@ export function App() {
                   {agents.map((a) => {
                     const ageSec = Math.floor((nowMs - new Date(a.last_heartbeat).getTime()) / 1000);
                     const online = ageSec < ONLINE_WITHIN_SECS;
+                    const agentWatches = subscriptions.filter((s) => s.agent_id === a.agent_id);
                     return (
                       <tr key={a.agent_id}>
                         <td>
@@ -1645,6 +1666,22 @@ export function App() {
                           {(a.harness || a.model) && (
                             <div className="muted" title="harness / model">
                               {[a.harness, a.model].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                          {agentWatches.length > 0 && (
+                            <div className="agent-watches">
+                              {agentWatches.map((w) => {
+                                const f = fmtFilter(w.filter);
+                                return (
+                                  <span
+                                    key={w.id}
+                                    className="chip-waiting"
+                                    title={w.note ? `${w.event_type} (${f || "any"}) — ${w.note}` : `${w.event_type} (${f || "any"})`}
+                                  >
+                                    ⏳ {w.event_type}{f ? ` (${f})` : ""}
+                                  </span>
+                                );
+                              })}
                             </div>
                           )}
                         </td>
@@ -1673,6 +1710,43 @@ export function App() {
             <section>
               <h2>Active claims ({claims.length})</h2>
               <ClaimTerritory claims={claims} />
+            </section>
+
+            <section style={{ gridColumn: "1 / -1" }}>
+              <h2>⏳ Active event watches ({subscriptions.length})</h2>
+              {subscriptions.length === 0 ? (
+                <p className="muted" style={{ margin: 0 }}>
+                  No active event subscriptions. Agents can subscribe via <code>partyline subscribe deploy.completed --target dev-eastus2</code> or <code>partyline claim-issue ... --wait</code>.
+                </p>
+              ) : (
+                <ul className="pills watch-list">
+                  {subscriptions.map((s) => {
+                    const f = fmtFilter(s.filter);
+                    return (
+                      <li key={s.id}>
+                        <b>{s.agent_id}</b>
+                        <span className="chip-waiting">{s.event_type}</span>
+                        {f && <code>{f}</code>}
+                        {s.note && <span className="muted">— {s.note}</span>}
+                        <span className="muted" style={{ marginLeft: "auto", fontSize: "0.8em" }}>
+                          {s.once ? "one-shot" : "recurring"} · expires {new Date(s.expires_at).toLocaleString()}
+                        </span>
+                        <button
+                          type="button"
+                          className="btn-tiny"
+                          onClick={() => {
+                            fetch(`/api/subscriptions/${encodeURIComponent(s.id)}?force=true`, { method: "DELETE" })
+                              .then(() => setSubscriptions((prev) => prev.filter((x) => x.id !== s.id)))
+                              .catch(() => {});
+                          }}
+                        >
+                          Cancel
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ul>
+              )}
             </section>
           </div>
         )}

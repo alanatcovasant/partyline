@@ -639,3 +639,60 @@ def emit_internal(
     except Exception as exc:
         log.warning("emit_internal failed event_type=%s source=%s: %s", event_type, source, exc)
         return None
+
+
+def sweep_expired_claims(*, force_scan: bool = False) -> int:
+    """Emit `claim.expired` for claims whose TTL elapsed since the last sweep.
+
+    Skips the claims table scan when no active `claim.released` / `claim.expired`
+    subscription exists (unless `force_scan=True`), keeping idle DB cost near zero.
+    Returns the number of expired claims emitted.
+    """
+    from . import db
+
+    with db.get_pool().connection() as conn:
+        if not force_scan:
+            has_watchers = conn.execute(
+                """SELECT 1 FROM event_subscriptions
+                   WHERE status = 'active'
+                     AND expires_at > now()
+                     AND event_type IN ('claim.released', 'claim.expired')
+                   LIMIT 1"""
+            ).fetchone()
+            if not has_watchers:
+                return 0
+
+        expired_rows = conn.execute(
+            """UPDATE claims
+               SET expiry_notified_at = now()
+               WHERE id IN (
+                   SELECT id FROM claims
+                   WHERE expires_at <= now() AND expiry_notified_at IS NULL
+                   ORDER BY expires_at ASC
+                   LIMIT 100
+                   FOR UPDATE SKIP LOCKED
+               )
+               RETURNING id, agent_id, repo, resource_path, expires_at"""
+        ).fetchall()
+        conn.commit()
+
+    emitted = 0
+    for row in expired_rows:
+        res = emit_internal(
+            "claim.expired",
+            source="partyline.claims.expiry",
+            repo=row["repo"],
+            target=row["resource_path"],
+            attributes={
+                "resource_path": row["resource_path"],
+                "expired_agent": row["agent_id"],
+                "actor_agent_id": row["agent_id"],
+                "expired_at": str(row["expires_at"]),
+            },
+            idempotency_key=f"claim.expired:{row['id']}:{row['expires_at']}",
+        )
+        if res is not None:
+            emitted += 1
+    if emitted:
+        log.info("sweep_expired_claims emitted=%s", emitted)
+    return emitted

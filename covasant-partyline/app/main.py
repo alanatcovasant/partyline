@@ -51,6 +51,22 @@ log = logging.getLogger("partyline")
 _otel_enabled = os.getenv("PARTYLINE_OTEL_ENABLED", "true").lower() == "true"
 _otel_local = os.getenv("PARTYLINE_OTEL_LOCAL", "false").lower() == "true"
 _slow_request_ms = float(os.getenv("PARTYLINE_SLOW_REQUEST_MS", "2000"))
+_expiry_sweep_secs = float(os.getenv("PARTYLINE_EXPIRY_SWEEP_SECS", "30"))
+_sweep_task: asyncio.Task | None = None
+
+
+async def _claim_expiry_loop() -> None:
+    """Periodically sweep expired claims so waiters subscribed to claim.released/expired wake."""
+    from . import events
+
+    while True:
+        await asyncio.sleep(_expiry_sweep_secs)
+        try:
+            await asyncio.to_thread(events.sweep_expired_claims)
+        except asyncio.CancelledError:
+            raise
+        except Exception as exc:
+            log.warning("claim expiry sweep failed: %s", exc)
 
 # Serve the MCP endpoint exactly at /mcp (not /mcp/mcp).
 mcp.settings.streamable_http_path = "/"
@@ -60,10 +76,13 @@ mcp_app = mcp.streamable_http_app()
 async def _bring_up_db() -> None:
     """Open the pool, run migrations, and start the LISTEN hub. Call once, when the DB
     is configured."""
+    global _sweep_task
     await asyncio.to_thread(db.open_pool)
     if settings.auto_migrate:
         await asyncio.to_thread(db.init_schema)
     hub.start()
+    if _expiry_sweep_secs > 0 and (_sweep_task is None or _sweep_task.done()):
+        _sweep_task = asyncio.create_task(_claim_expiry_loop(), name="partyline-claim-expiry-sweep")
     log.info(
         "Partyline ready (version=%s build=%s commit=%s db=%s).",
         __version__,
@@ -155,6 +174,14 @@ async def lifespan(_: FastAPI):
                     await heal_task
                 except asyncio.CancelledError:
                     pass
+            global _sweep_task
+            if _sweep_task is not None:
+                _sweep_task.cancel()
+                try:
+                    await _sweep_task
+                except asyncio.CancelledError:
+                    pass
+                _sweep_task = None
             await hub.stop()
             await asyncio.to_thread(db.close_pool)
 
