@@ -12,7 +12,7 @@ async def _clean_test_claims(started_app):
     with db.get_pool().connection() as conn:
         conn.execute(
             "DELETE FROM claims WHERE resource_path LIKE '/t/%%' "
-            "OR resource_path LIKE 'issue:covasant/aura#%%'"
+            "OR lower(resource_path) LIKE 'issue:covasant/aura#%%'"
         )
         conn.commit()
     yield
@@ -76,3 +76,60 @@ async def test_work_item_claim_is_all_or_nothing(client):
     await client.post("/api/claims/release", json={
         "agent_id": "rest_a", "repo": "aura", "resource_path": "/t/wi2/taken",
     })
+
+
+async def test_release_ignores_repo_and_branch_metadata(client):
+    """Claims key on resource_path alone; releasing without branch or with different repo spelling must succeed."""
+    await _register(client, "rest_rel_owner")
+    await _register(client, "rest_rel_other")
+    r = await client.post("/api/claims", json={
+        "agent_id": "rest_rel_owner",
+        "repo": "covasant/Aura",
+        "branch": "feat/6793-volume-to-genie",
+        "resource_path": "issue:covasant/aura#903",
+        "ttl_seconds": 300,
+    })
+    assert r.json()["acquired"] is True
+
+    # Another agent still cannot release someone else's claim
+    other = await client.post("/api/claims/release", json={
+        "agent_id": "rest_rel_other",
+        "repo": "covasant/Aura",
+        "branch": "feat/6793-volume-to-genie",
+        "resource_path": "issue:covasant/aura#903",
+    })
+    assert other.status_code == 200
+    assert other.json()["released"] is False
+
+    # Owner releases with omitted branch and different repo spelling (e.g. 'Aura')
+    rel = await client.post("/api/claims/release", json={
+        "agent_id": "rest_rel_owner",
+        "repo": "Aura",
+        "resource_path": "issue:covasant/aura#903",
+    })
+    assert rel.status_code == 200
+    assert rel.json()["released"] is True
+
+    claims = (await client.get("/api/claims")).json()
+    assert not any(c["resource_path"] == "issue:covasant/aura#903" for c in claims)
+
+
+async def test_release_matches_legacy_mixed_case_work_item_claim(client):
+    """Legacy mixed-case issue URIs written by older `work next` still release via canonical lowercase path."""
+    from app import db
+
+    await _register(client, "rest_rel_case")
+    ok, _rows, _blocker = db.claim_targets(
+        "rest_rel_case", "covasant/Aura", None,
+        [("issue:covasant/Aura#904", "issue")],
+        "exclusive", "legacy work next", 300,
+    )
+    assert ok is True
+
+    rel = await client.post("/api/claims/release", json={
+        "agent_id": "rest_rel_case",
+        "repo": "aura",
+        "resource_path": "issue:covasant/aura#904",
+    })
+    assert rel.status_code == 200
+    assert rel.json()["released"] is True

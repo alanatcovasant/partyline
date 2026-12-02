@@ -1496,16 +1496,24 @@ def claim_resource(
     return (True, rows[0]) if acquired else (False, blocker)
 
 
-def release_resource(agent_id: str, repo: str, branch: str | None, resource_path: str) -> bool:
-    """Release a claim, only if held by the caller (FR6). Returns True if released."""
+def release_resource(agent_id: str, repo: str | None, branch: str | None, resource_path: str) -> bool:
+    """Release a claim, only if held by the caller (FR6). Returns True if released.
+
+    Claims key on `resource_path` alone (`ux_claims_path`); `repo` and `branch` are
+    display metadata (2026-08-01 migration) and are accepted here only for backwards
+    compatibility, never as DELETE filters. Work-item URIs (`issue:` / `pr:`) match
+    case-insensitively so legacy mixed-case rows from `work next` release cleanly too.
+    """
+    from . import targets
+
     log.info("release_resource agent_id=%s repo=%s resource=%s", agent_id, repo, resource_path)
+    match_sql = "lower(resource_path) = lower(%s)" if targets.is_work_item(resource_path) else "resource_path = %s"
     with get_pool().connection() as conn:
         row = conn.execute(
-            """DELETE FROM claims
-               WHERE repo = %s AND COALESCE(branch, '') = COALESCE(%s, '')
-                 AND resource_path = %s AND agent_id = %s
-               RETURNING id""",
-            (repo, branch, resource_path, agent_id),
+            f"""DELETE FROM claims
+                WHERE {match_sql} AND agent_id = %s
+                RETURNING id""",
+            (resource_path, agent_id),
         ).fetchone()
         conn.commit()
     released = row is not None
