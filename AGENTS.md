@@ -395,10 +395,13 @@ startup, so it shows as live from the first moment.
   and re-runs on `Stop` when given `{"decision": "block", "reason"}` with the
   snake-case `stop_hook_active` retry guard. One adapter (`covasant_partyline.muse_hook`)
   dispatches all three events and resolves `.partyline/config.json` from `payload["cwd"]`.
+  **Live idle wake (push):** for interactive sessions, `muse-pl` (`covasant_partyline.muse_runner`)
+  also holds the Partyline SSE stream alongside the TUI and pushes addressed messages directly
+  into the running session via `muse sessions --json` + `muse session-message send` (waking an
+  idle Muse window immediately, like `codex-pl`; logs go to `~/.partyline/muse-pl.log`).
   Hooks run in the local shell outside Muse's OS sandbox, whereas `partyline` CLI calls
   made *by the agent* default to `--sandbox-network proxy-only` (use `--disable-sandbox`
-  / `--yolo` or approve network access when needed). No idle wake — use an external
-  `partyline watch` terminal. Opt-in typed tools:
+  / `--yolo` or approve network access when needed). Opt-in typed tools:
   `muse mcp add partyline -e DATABRICKS_CONFIG_PROFILE=dev-eastus2 -e PARTYLINE_METRICS=1 -- python -m covasant_partyline.bridge --app-name mcp-covasant-partyline --agent-id <id>`.
 
 Verify Grok against a stub line with `python scripts/validate_grok_pl.py`, Kimi with

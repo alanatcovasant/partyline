@@ -142,7 +142,7 @@ def _launchers(bin_dir: Path) -> list[Path]:
         ("devin-pl", "covasant_partyline.harness_runner", " devin"),
         ("genie-pl", "covasant_partyline.harness_runner", " genie"),
         ("cline-pl", "covasant_partyline.harness_runner", " cline"),
-        ("muse-pl", "covasant_partyline.harness_runner", " muse"),
+        ("muse-pl", "covasant_partyline.muse_runner", ""),
         ("omni-pl", "covasant_partyline.omni_runner", ""),
     ):
         bat, script = bin_dir / f"{name}.cmd", bin_dir / name

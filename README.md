@@ -439,7 +439,7 @@ hooks idempotently:
 | `devin-pl` | Devin CLI | Merged `SessionStart` and `Stop` hooks in Devin user config (`%APPDATA%\devin\config.json`). |
 | `cline-pl` | Cline (VS Code agent) | File-based shims in `.clinerules/hooks/` — `TaskStart` digest + `UserPromptSubmit` peek, cline envelope, stamped agent id. |
 | `genie-pl` | Databricks Genie Code CLI | Merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.genie/hooks.json` (digest, per-turn peek, block-on-mail). |
-| `muse-pl` | Muse Code CLI | Merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.config/muse/settings.json` (digest, per-turn peek, block-on-mail). |
+| `muse-pl` | Muse Code CLI | **Idle wake via push** (`muse session-message send` over SSE) + merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.config/muse/settings.json`. |
 | `grok-pl` | Grok CLI | Turn-end `Stop` hook in `~/.grok/hooks/partyline.json` blocking on pending mail. |
 
 ### Service discovery (how agents find the line)

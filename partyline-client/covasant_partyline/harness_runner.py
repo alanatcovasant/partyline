@@ -472,7 +472,9 @@ def launch_cline(argv: list[str] | None = None) -> None:
 
 
 def launch_muse(argv: list[str] | None = None) -> None:
-    launch("muse", argv)
+    from . import muse_runner
+
+    muse_runner.launch(argv)
 
 
 if __name__ == "__main__":

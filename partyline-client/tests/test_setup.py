@@ -92,7 +92,7 @@ def test_launchers_write_every_harness(tmp_path, monkeypatch):
     assert '-m covasant_partyline.harness_runner cursor "$@"' in (tmp_path / "cursor-agent-pl").read_text()
     assert '-m covasant_partyline.harness_runner cmdc "$@"' in (tmp_path / "cmdc-pl").read_text()
     assert '-m covasant_partyline.harness_runner devin "$@"' in (tmp_path / "devin-pl").read_text()
-    assert '-m covasant_partyline.harness_runner muse "$@"' in (tmp_path / "muse-pl").read_text()
+    assert '-m covasant_partyline.muse_runner "$@"' in (tmp_path / "muse-pl").read_text()
     assert "-m covasant_partyline.harness_runner grok %*" in (tmp_path / "grok-pl.cmd").read_text()
     assert '-m covasant_partyline.harness_runner agy "$@"' in (tmp_path / "agy-pl").read_text()
     assert "-m covasant_partyline.codex_runner" in (tmp_path / "codex-pl.cmd").read_text()
