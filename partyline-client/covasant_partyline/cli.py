@@ -208,23 +208,27 @@ def cmd_ack(a: argparse.Namespace) -> None:
 
 
 def cmd_claim(a: argparse.Namespace) -> None:
-    _print(
-        _request(
-            "POST",
-            a.url,
-            "/api/claims",
-            {
-                "agent_id": a.agent_id,
-                "repo": a.repo,
-                "resource_path": normalize_target(a.resource_path),
-                "branch": a.branch,
-                "resource_type": a.resource_type,
-                "claim_scope": a.scope,
-                "reason": a.reason,
-                "ttl_seconds": a.ttl,
-            },
-        )
+    res = _request(
+        "POST",
+        a.url,
+        "/api/claims",
+        {
+            "agent_id": a.agent_id,
+            "repo": a.repo,
+            "resource_path": normalize_target(a.resource_path),
+            "branch": a.branch,
+            "resource_type": a.resource_type,
+            "claim_scope": a.scope,
+            "reason": a.reason,
+            "ttl_seconds": a.ttl,
+        },
     )
+    blocker = res.get("claim") or res.get("blocker")
+    if getattr(a, "wait", False) and not res.get("acquired") and isinstance(blocker, dict):
+        from . import events as _events
+
+        res["wait_subscription"] = _events.subscribe_claim_wait(a.url, a.agent_id, blocker)
+    _print(res)
 
 
 def _gh_claim_enabled(a: argparse.Namespace) -> bool:
@@ -240,25 +244,28 @@ def _gh_report(result: dict) -> None:
 
 def cmd_claim_issue(a: argparse.Namespace) -> None:
     work_item = normalize_target(a.work_item)
-    _print(
-        _request(
-            "POST",
-            a.url,
-            "/api/claims/work-item",
-            {
-                "agent_id": a.agent_id,
-                "repo": a.repo,
-                "work_item": work_item,
-                "paths": [normalize_target(p) for p in (a.path or [])],
-                "branch": a.branch,
-                "claim_scope": a.scope,
-                "reason": a.reason,
-                "ttl_seconds": a.ttl,
-            },
-        )
+    res = _request(
+        "POST",
+        a.url,
+        "/api/claims/work-item",
+        {
+            "agent_id": a.agent_id,
+            "repo": a.repo,
+            "work_item": work_item,
+            "paths": [normalize_target(p) for p in (a.path or [])],
+            "branch": a.branch,
+            "claim_scope": a.scope,
+            "reason": a.reason,
+            "ttl_seconds": a.ttl,
+        },
     )
-    # The lease was granted (a refusal exits above). Make it visible in GitHub; never block on it.
-    if _gh_claim_enabled(a) and work_item.startswith("issue:"):
+    if getattr(a, "wait", False) and not res.get("acquired") and res.get("blocker"):
+        from . import events as _events
+
+        res["wait_subscription"] = _events.subscribe_claim_wait(a.url, a.agent_id, res["blocker"])
+    _print(res)
+    # The lease was granted (if acquired). Make it visible in GitHub; never block on it.
+    if res.get("acquired") and _gh_claim_enabled(a) and work_item.startswith("issue:"):
         from . import ghclaim
 
         _gh_report(ghclaim.project_claim(ghclaim.Gh(), work_item, a.agent_id, Path.cwd().name.lower(), a.branch))
@@ -680,6 +687,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser
     add_sprint_parser(sub)
+    from .events import add_parser as add_events_parser
+    add_events_parser(sub)
 
     sp = sub.add_parser("register", help="Register/refresh an agent")
     sp.add_argument("agent_id")
@@ -767,6 +776,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--github", action="store_true",
                     help="Also mark the claim in GitHub (comment + label) with your gh login "
                     "(or set PARTYLINE_GH_CLAIM=1); a GitHub failure never blocks the claim")
+    sp.add_argument("--wait", action="store_true",
+                    help="If refused, auto-subscribe to claim.released on the blocking target")
     sp.set_defaults(func=cmd_claim_issue)
 
     sp = sub.add_parser("claim", help="Claim one target (dir, work item, or source)")
@@ -785,6 +796,8 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--scope", default="exclusive", choices=["exclusive", "shared_read", "intent"])
     sp.add_argument("--reason")
     sp.add_argument("--ttl", type=int, help="Lease seconds")
+    sp.add_argument("--wait", action="store_true",
+                    help="If refused, auto-subscribe to claim.released on the blocking target")
     sp.set_defaults(func=cmd_claim)
 
     sp = sub.add_parser("release", help="Release a resource claim")
