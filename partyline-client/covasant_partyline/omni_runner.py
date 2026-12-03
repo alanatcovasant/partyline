@@ -52,6 +52,7 @@ from urllib.parse import quote
 
 from . import cli
 from .autoregister import register_self
+from .check_unread import WAKE_NOTICE
 from .harness_runner import HARNESSES
 
 Which = Callable[[str], str | None]
@@ -320,7 +321,10 @@ def mail_text(msg: dict) -> str:
     summary = (msg.get("summary") or "").strip()
     payload = (msg.get("payload") or "").strip()
     body = summary if not payload else (f"{summary}\n{payload}" if summary else payload)
-    return f"Partyline #{msg.get('id')} [{msg.get('message_type')}] from {msg.get('agent_id')}: {body}"
+    return (
+        f"Partyline #{msg.get('id')} [{msg.get('message_type')}] from {msg.get('agent_id')}: {body}"
+        + "\n\n" + WAKE_NOTICE
+    )
 
 
 def omnigent_event(text: str) -> dict:
