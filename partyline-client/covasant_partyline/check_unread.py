@@ -217,8 +217,8 @@ def main() -> None:
             1,
             os.getenv("PARTYLINE_WAKE_TAIL")
             or "Partyline wake: handle these, ack them — then return to your assigned "
-               "work (check your task queue or inbox for the next item) and stop only "
-               "when it is genuinely empty. Do not start unrelated work.",
+               "work. Check your task queue or inbox for the next item and continue "
+               "while actionable work remains. Do not start unrelated work.",
         )
     _emit("\n".join(lines), hook_event_name)
 
