@@ -13,7 +13,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from . import cli, setup
+from . import cli
 
 
 def _git(*args: str) -> str:
@@ -34,7 +34,7 @@ def register_self(harness: str) -> str | None:
     url = cli.resolve_url(cfg=cfg)
     profile = cli.resolve_profile(url=url, cfg=cfg)
     root = _git("rev-parse", "--show-toplevel") or os.getcwd()
-    owner = setup._load_user().get("owner") or agent_id.split("_", 1)[0]
+    owner = cli.resolve_owner(cfg=cfg) or agent_id.split("_", 1)[0]
     try:
         workdir = cli.normalize_target(root)
     except SystemExit:  # normalize_target exits on a path that does not exist
@@ -45,6 +45,7 @@ def register_self(harness: str) -> str | None:
         "repo": Path(root).name,
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD") or None,
         "harness": harness,
+        **cli.resolve_owner_metadata(cfg),
         "workdirs": [workdir],
     }
     if not os.getenv("PARTYLINE_TOKEN") and profile:

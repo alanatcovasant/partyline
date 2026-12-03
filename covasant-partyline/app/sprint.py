@@ -7,11 +7,11 @@ import json
 import logging
 from datetime import datetime, timezone
 from typing import Any
-from uuid import UUID
 
 from pydantic import BaseModel, Field
 
 from . import db
+from .repo_identity import canonical_repo
 
 log = logging.getLogger("partyline.sprint")
 
@@ -135,6 +135,9 @@ def list_sprints() -> list[dict[str, Any]]:
 
 
 def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]:
+    # Repo is part of the sprint_items identity key. Fold org moves and case spelling at
+    # the write boundary so one GitHub issue can never materialize as two board rows.
+    event = event.model_copy(update={"repo": canonical_repo(event.repo)})
     with db.get_pool().connection() as conn:
         # Check sprint existence or auto-create basic sprint record
         sprint = conn.execute(
@@ -426,6 +429,7 @@ def seed_items(batch: SprintSeedBatch) -> dict[str, Any]:
         inserted, updated = 0, 0
         now_ts = datetime.now(timezone.utc)
         for it in batch.items:
+            it = it.model_copy(update={"repo": canonical_repo(it.repo)})
             res = conn.execute(
                 """INSERT INTO sprint_items
                    (sprint_number, repo, issue_number, title, origin, stage, points, owner, validator_script,
