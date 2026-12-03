@@ -54,7 +54,7 @@ def test_agy_install_survives_a_corrupt_file(tmp_path):
     assert "partyline" in json.loads(path.read_text())
 
 
-@pytest.mark.parametrize("harness,flag", [("grok", "--always-approve"), ("cmdc", "--yolo"), ("cursor", "--yolo"), ("devin", "--permission-mode")])
+@pytest.mark.parametrize("harness,flag", [("grok", "--always-approve"), ("cmdc", "--yolo"), ("cursor", "--yolo"), ("devin", "--permission-mode"), ("muse", "--yolo")])
 def test_launch_installs_then_runs_the_cli_with_args_untouched(monkeypatch, harness, flag):
     calls = []
     monkeypatch.setattr(hr.shutil, "which", lambda n: f"/bin/{n}")
@@ -404,3 +404,80 @@ def test_launch_cline_installs_registers_then_execs(monkeypatch, tmp_path):
     except SystemExit as e:
         assert e.code == 0
     assert calls == ["install", "register:cline", ["/bin/cline", "--help"]]
+
+
+def test_muse_install_creates_fresh_settings_with_schema_version(tmp_path):
+    path = tmp_path / "muse" / "settings.json"
+    assert hr.install_muse_hooks(path) is True
+    assert hr.install_muse_hooks(path) is False
+    data = json.loads(path.read_text())
+    assert data["schema_version"] == 1
+    for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+        entry = data["hooks"][event][0]
+        assert "matcher" not in entry
+        assert entry["hooks"][0]["type"] == "command"
+        assert entry["hooks"][0]["command"].endswith("-m covasant_partyline.muse_hook")
+        assert entry["hooks"][0]["timeout"] == hr.HOOK_TIMEOUT_S
+
+
+def test_muse_install_preserves_settings_and_hooks_and_is_idempotent(tmp_path):
+    path = tmp_path / "settings.json"
+    own_stop = {"hooks": [{"type": "command", "command": "my-stop-hook"}]}
+    own_pre = {"hooks": [{"type": "command", "command": "my-pre-hook"}]}
+    path.write_text(json.dumps({
+        "schema_version": 1,
+        "tui": {"foreign_context_notice_shown": True},
+        "hooks": {"Stop": [own_stop], "PreToolUse": [own_pre]},
+    }))
+    assert hr.install_muse_hooks(path) is True
+    assert hr.install_muse_hooks(path) is False
+    data = json.loads(path.read_text())
+    assert data["schema_version"] == 1
+    assert data["tui"] == {"foreign_context_notice_shown": True}
+    assert data["hooks"]["PreToolUse"] == [own_pre]
+    assert data["hooks"]["Stop"][0] == own_stop
+    assert len(data["hooks"]["Stop"]) == 2
+    assert data["hooks"]["Stop"][-1]["hooks"][0]["command"].endswith("-m covasant_partyline.muse_hook")
+
+
+def test_muse_install_refuses_to_overwrite_invalid_settings(tmp_path):
+    path = tmp_path / "settings.json"
+    path.write_text("broken JSON")
+    with pytest.raises(ValueError):
+        hr.install_muse_hooks(path)
+    assert path.read_text() == "broken JSON"
+
+    bad_entry = json.dumps({"schema_version": 1, "hooks": {"Stop": [{"command": "flat"}]}})
+    path.write_text(bad_entry)
+    with pytest.raises(ValueError):
+        hr.install_muse_hooks(path)
+    assert path.read_text() == bad_entry
+
+
+def test_muse_hook_dispatches_all_three_events_and_restores_cwd(monkeypatch, tmp_path):
+    from covasant_partyline import hook, muse_hook
+
+    original = os.getcwd()
+    calls = []
+    monkeypatch.setattr(hook, "main", lambda: calls.append(("hook", os.getcwd(), os.environ["PARTYLINE_HOOK_FORMAT"])))
+    monkeypatch.setattr(check_unread, "main", lambda: calls.append(("peek", os.getcwd(), os.environ["PARTYLINE_HOOK_FORMAT"])))
+    for event in ("SessionStart", "UserPromptSubmit", "Stop"):
+        payload = {"hook_event_name": event, "cwd": str(tmp_path)}
+        monkeypatch.setattr(muse_hook.sys, "stdin", io.StringIO(json.dumps(payload)))
+        muse_hook.main()
+        assert os.getcwd() == original
+    assert calls == [
+        ("hook", str(tmp_path), "qwen"),
+        ("peek", str(tmp_path), "qwen"),
+        ("peek", str(tmp_path), "devin_stop"),
+    ]
+
+
+def test_muse_hook_ignores_other_events_and_invalid_json(monkeypatch):
+    from covasant_partyline import hook, muse_hook
+
+    monkeypatch.setattr(hook, "main", lambda: pytest.fail("hook.main ran"))
+    monkeypatch.setattr(check_unread, "main", lambda: pytest.fail("check_unread.main ran"))
+    for raw in (json.dumps({"hook_event_name": "PreToolUse"}), "not json", "[]"):
+        monkeypatch.setattr(muse_hook.sys, "stdin", io.StringIO(raw))
+        muse_hook.main()

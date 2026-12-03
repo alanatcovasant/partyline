@@ -1,4 +1,4 @@
-"""Post-deploy check: the app serves a client wheel that ships claude-pl / codex-pl.
+"""Post-deploy check: the app serves a client wheel that ships the harness launchers.
 
     python scripts/validate_client_wheel.py [profile] [app-url]
 
@@ -65,6 +65,10 @@ check("positive: devin-pl console script and session/Stop adapter ship",
 check("positive: launchers register the agent at startup", "covasant_partyline/autoregister.py" in z.namelist())
 check("positive: standup CLI implementation ships in the wheel",
       "covasant_partyline/standup.py" in z.namelist())
+check("positive: muse-pl console script and Muse hook/runner modules ship",
+      "muse-pl" in eps
+      and "covasant_partyline/muse_hook.py" in z.namelist()
+      and "covasant_partyline/muse_runner.py" in z.namelist())
 
 # Databricks Apps answers an unauthenticated request with a redirect to its login page, which
 # urllib follows to a 200 HTML page: the proof of refusal is that no wheel bytes come back.

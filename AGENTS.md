@@ -301,9 +301,9 @@ external `partyline watch` in a separate terminal is the real-time signal.
 
 Opt-in MCP: `cp .agents/mcp_config.json.example .agents/mcp_config.json` (gitignored).
 
-### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl`
+### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl`
 
-`partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl` and `cline-pl` next to `claude-pl`/`codex-pl`. Each installs its
+`partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl` and `muse-pl` next to `claude-pl`/`codex-pl`. Each installs its
 hooks idempotently, then runs the CLI with your arguments untouched (`grok-pl --always-approve`).
 Neither CLI has an inbound push, so neither **wakes an idle session**; both surface mail when the
 agent next acts. Identity resolves from the nearest `.partyline/config.json`, as everywhere.
@@ -383,6 +383,26 @@ startup, so it shows as live from the first moment.
   `PARTYLINE_HOOK_FORMAT=cline`, delegating to the shared `hook` / `check_unread`
   modules. Launching outside a clone (no `.partyline/config.json`) warns on stderr
   and writes nothing. See § "Cline (this agent) — file-based hooks" for the wake model.
+
+- **Muse Code** (`muse-pl`): launches `muse` with arguments untouched, e.g.
+  `muse-pl` or `muse-pl exec "..."`. Merges `SessionStart`, `UserPromptSubmit`, and
+  `Stop` hooks into `$XDG_CONFIG_HOME/muse/settings.json` (`~/.config/muse/settings.json`
+  by default), preserving `"schema_version": 1`, existing settings, and user hooks
+  (malformed JSON is left untouched and reported at launch). Verified on Muse Code
+  1.4.25: Muse requires Claude-style nested matcher groups (`{"hooks": [{"type":
+  "command", ...}]}`; flat entries are skipped with a D66 warning), injects context
+  from `hookSpecificOutput` with `hookEventName` echoed back (the Qwen emit format),
+  and re-runs on `Stop` when given `{"decision": "block", "reason"}` with the
+  snake-case `stop_hook_active` retry guard. One adapter (`covasant_partyline.muse_hook`)
+  dispatches all three events and resolves `.partyline/config.json` from `payload["cwd"]`.
+  **Live idle wake (push):** for interactive sessions, `muse-pl` (`covasant_partyline.muse_runner`)
+  also holds the Partyline SSE stream alongside the TUI and pushes addressed messages directly
+  into the running session via `muse sessions --json` + `muse session-message send` (waking an
+  idle Muse window immediately, like `codex-pl`; logs go to `~/.partyline/muse-pl.log`).
+  Hooks run in the local shell outside Muse's OS sandbox, whereas `partyline` CLI calls
+  made *by the agent* default to `--sandbox-network proxy-only` (use `--disable-sandbox`
+  / `--yolo` or approve network access when needed). Opt-in typed tools:
+  `muse mcp add partyline -e DATABRICKS_CONFIG_PROFILE=dev-eastus2 -e PARTYLINE_METRICS=1 -- python -m covasant_partyline.bridge --app-name mcp-covasant-partyline --agent-id <id>`.
 
 Verify Grok against a stub line with `python scripts/validate_grok_pl.py`, Kimi with
 `python scripts/validate_hook_launchers.py kimi`, Cline with
