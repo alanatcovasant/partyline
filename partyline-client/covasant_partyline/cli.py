@@ -687,6 +687,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser
     add_sprint_parser(sub)
+    from .standup import add_parser as add_standup_parser
+    add_standup_parser(sub)
     from .events import add_parser as add_events_parser
     add_events_parser(sub)
 

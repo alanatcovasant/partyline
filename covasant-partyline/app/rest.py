@@ -31,7 +31,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import events, handoff, progress, sprint, vq, workq
+from . import events, handoff, progress, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -149,6 +149,12 @@ async def queue_purge(repo: str) -> dict:
 
 
 # --- Sprint Operations ---------------------------------------------------- #
+
+
+@router.get("/standup")
+async def get_standup(since_hours: int = Query(24, ge=1, le=standup.MAX_SINCE_HOURS),
+                      owner: str | None = None, sprint: int | None = None) -> dict:
+    return await run_in_threadpool(_vq_call, standup.standup, since_hours, owner, sprint)
 
 
 @router.get("/sprint/current")
