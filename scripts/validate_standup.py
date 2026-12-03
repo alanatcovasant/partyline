@@ -11,10 +11,12 @@ does not impersonate anyone, an unauthenticated call is refused, and queued
 backlog tasks never appear. Prints PASS/FAIL per case; exits non-zero on any
 failure. Cleans up its zz- agents' tasks afterwards.
 """
+import base64
 import json
 import os
 import subprocess
 import sys
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,8 +35,22 @@ def check(name, ok, detail=""):
     failed += not ok
 
 
+def expired_env_token() -> bool:
+    """Whether PARTYLINE_TOKEN is a parseable JWT whose expiry has passed."""
+    tok = os.getenv("PARTYLINE_TOKEN")
+    if not tok:
+        return False
+    try:
+        payload = tok.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        exp = float(json.loads(base64.urlsafe_b64decode(payload))["exp"])
+    except Exception:
+        return False  # opaque or unparseable tokens are left alone
+    return time.time() >= exp
+
+
 def token():
-    if os.getenv("PARTYLINE_TOKEN"):
+    if os.getenv("PARTYLINE_TOKEN") and not expired_env_token():
         return os.environ["PARTYLINE_TOKEN"]
     if URL.startswith("http://localhost") or URL.startswith("http://127."):
         return None
