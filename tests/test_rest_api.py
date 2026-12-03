@@ -514,3 +514,56 @@ async def test_search_endpoint_still_returns_source_shape(client):
     assert resp.status_code == 200
     match = [h for h in resp.json() if h["id"] == posted["id"]]
     assert match and match[0]["source"] == "live"
+
+
+@pytest.mark.anyio
+async def test_register_agent_preserves_and_replaces_human_identity_metadata(client):
+    from uuid import uuid4
+
+    from app import db
+
+    sfx = uuid4().hex[:8]
+    agent_id = f"zz_identity_{sfx}"
+    owner = f"zz_identity_owner_{sfx}"
+    email = f"zz.identity.{sfx}@example.com"
+    try:
+        payload = {
+            "agent_id": agent_id,
+            "owner": owner,
+            "repo": "partyline",
+            "owner_email": email,
+            "owner_display_name": "Identity Test",
+            "owner_aliases": [f"legacy_{sfx}"],
+        }
+        r = await client.post("/api/agents", json=payload)
+        assert r.status_code == 200, r.text
+        row = r.json()
+        assert row["owner_email"] == email
+        assert row["owner_display_name"] == "Identity Test"
+        assert row["owner_aliases"] == [f"legacy_{sfx}"]
+
+        # Heartbeat/re-register with no human metadata preserves the enrolled identity.
+        r = await client.post("/api/agents", json={"agent_id": agent_id, "owner": owner, "repo": "partyline"})
+        assert r.status_code == 200, r.text
+        row = r.json()
+        assert row["owner_email"] == email
+        assert row["owner_display_name"] == "Identity Test"
+        assert row["owner_aliases"] == [f"legacy_{sfx}"]
+
+        # A non-empty replacement set is explicit enrollment and does replace the old set.
+        r = await client.post("/api/agents", json={
+            "agent_id": agent_id, "owner": owner, "repo": "partyline", "owner_aliases": [f"new_{sfx}"],
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["owner_aliases"] == [f"new_{sfx}"]
+        with db.get_pool().connection() as conn:
+            aliases = conn.execute(
+                "SELECT alias, owner FROM owner_aliases WHERE alias IN (%s, %s, %s)",
+                (owner.lower(), email.lower(), f"new_{sfx}".lower()),
+            ).fetchall()
+        assert {a["alias"] for a in aliases} == {owner.lower(), email.lower(), f"new_{sfx}".lower()}
+    finally:
+        with db.get_pool().connection() as conn:
+            conn.execute("DELETE FROM owner_aliases WHERE owner=%s", (owner,))
+            conn.execute("DELETE FROM agents WHERE agent_id=%s", (agent_id,))
+            conn.commit()

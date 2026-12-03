@@ -422,10 +422,19 @@ omni-pl codex --resume conv_abc123 -- --sandbox workspace-write
 
 ### Hook launchers (`*-pl`)
 
-`partyline setup` installs zero-standing-cost hook launchers on PATH. Run `partyline init`
-in each clone to record identity in `.partyline/config.json`, then launch the agent via its
-launcher. Each launcher automatically registers the agent at startup and installs the harness's
-hooks idempotently:
+`partyline setup` installs zero-standing-cost hook launchers on PATH. It can also enroll the
+seat's human identity for standup attribution:
+
+```bash
+partyline setup --owner <github-login> --email <work-email> \
+  --display-name "Human Name" --alias <legacy-handle>
+```
+
+`partyline init` copies that machine-level identity into each clone's `.partyline/config.json`;
+registration sends it to the server, where `owner` is the canonical human and the email/aliases
+let the dashboard resolve the current viewer. Run `partyline init` in each clone to record the
+seat identity, then launch the agent via its launcher. Each launcher automatically registers the
+agent at startup and installs the harness's hooks idempotently:
 
 | Launcher | Harness | Integration & Wake Model |
 |---|---|---|

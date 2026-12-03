@@ -40,3 +40,45 @@ def test_markdown_renders_people_sections_and_refs():
     md = to_markdown(SAMPLE)
     assert "# Daily standup" in md and "## alan (2 agents)" in md
     assert "[sprint] shipped thing (o/r#1)" in md and "### Blocked" in md and "- —" in md
+    assert "### In Flight (current)" in md and "### Waiting On (current)" in md
+
+
+def test_standup_defaults_to_today_and_configured_owner(monkeypatch):
+    captured = []
+    monkeypatch.setattr(cli, "_load_config", lambda: {"owner": "alanatcovasant"})
+    out = _go(["standup"], monkeypatch, captured)
+    method, _, path = captured[0]
+    assert method == "GET" and "owner=alanatcovasant" in path
+    assert "date=" in path and "tz_offset_minutes=" in path
+    assert "since_hours=" not in path
+    assert out["totals"]["people"] == 1
+
+
+def test_standup_all_omits_owner_and_rejects_conflicting_person_filters(monkeypatch):
+    captured = []
+    monkeypatch.setattr(cli, "_load_config", lambda: {"owner": "alanatcovasant"})
+    _go(["standup", "--all", "--date", "2026-01-02"], monkeypatch, captured)
+    _, _, path = captured[0]
+    assert "date=2026-01-02" in path and "owner=" not in path
+
+    args = cli.build_parser().parse_args(["standup", "--all", "--owner", "alan"])
+    try:
+        args.func(args)
+    except SystemExit as e:
+        assert "mutually exclusive" in str(e)
+    else:
+        raise AssertionError("expected SystemExit")
+
+
+def test_standup_rejects_conflicting_windows_and_bad_date(monkeypatch):
+    monkeypatch.setattr(cli, "_load_config", lambda: {})
+    for argv in (["standup", "--date", "2026-01-02", "--since", "24h"], ["standup", "--date", "02/01/2026"]):
+        args = cli.build_parser().parse_args(argv)
+        try:
+            args.func(args)
+        except SystemExit as e:
+            assert "standup:" in str(e)
+        except ValueError as e:
+            assert "date must be YYYY-MM-DD" in str(e)
+        else:
+            raise AssertionError("expected rejection")

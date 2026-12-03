@@ -253,8 +253,17 @@ def cmd_install_wsl_launchers(a: argparse.Namespace | None = None) -> None:
 def cmd_setup(a: argparse.Namespace) -> None:
     user = _load_user()
     user.update(
-        {k: v for k, v in (("owner", a.owner), ("url", a.url_), ("profile", a.profile_), ("host", a.host_)) if v}
+        {k: v for k, v in (
+            ("owner", a.owner),
+            ("email", a.email),
+            ("displayName", a.display_name),
+            ("url", a.url_),
+            ("profile", a.profile_),
+            ("host", a.host_),
+        ) if v}
     )
+    if a.alias:
+        user["ownerAliases"] = sorted(set(user.get("ownerAliases") or []) | set(a.alias))
     if not user.get("owner"):
         sys.exit("partyline setup: pass --owner (your handle, e.g. alan) the first time")
     USER_FILE.parent.mkdir(parents=True, exist_ok=True)
@@ -334,12 +343,20 @@ def cmd_init(a: argparse.Namespace) -> None:
     agent_id = next_agent_id(owner, repo, ids)
 
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg_path.write_text(
-        json.dumps({"url": url, "agentId": agent_id, "databricksProfile": profile}, indent=2), encoding="utf-8"
-    )
+    cfg = {"url": url, "agentId": agent_id, "owner": owner, "databricksProfile": profile}
+    if user.get("email"):
+        cfg["ownerEmail"] = user["email"]
+    if user.get("displayName"):
+        cfg["ownerDisplayName"] = user["displayName"]
+    if user.get("ownerAliases"):
+        cfg["ownerAliases"] = user["ownerAliases"]
+    cfg_path.write_text(json.dumps(cfg, indent=2), encoding="utf-8")
     _ensure_ignored(root)
     cli._request(
         "POST", url, "/api/agents",
-        {"agent_id": agent_id, "owner": owner, "repo": repo, "workdirs": [cli.normalize_target(str(root))]},
+        {"agent_id": agent_id, "owner": owner, "repo": repo,
+         "owner_email": user.get("email"), "owner_display_name": user.get("displayName"),
+         "owner_aliases": user.get("ownerAliases") or [],
+         "workdirs": [cli.normalize_target(str(root))]},
     )
     print(f"initialised {root} as {agent_id}")

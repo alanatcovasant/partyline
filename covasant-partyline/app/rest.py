@@ -9,6 +9,8 @@ from __future__ import annotations
 import asyncio
 import logging
 import time
+from datetime import date as date_type
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
 from starlette.concurrency import run_in_threadpool
@@ -152,9 +154,29 @@ async def queue_purge(repo: str) -> dict:
 
 
 @router.get("/standup")
-async def get_standup(since_hours: int = Query(24, ge=1, le=standup.MAX_SINCE_HOURS),
-                      owner: str | None = None, sprint: int | None = None) -> dict:
-    return await run_in_threadpool(_vq_call, standup.standup, since_hours, owner, sprint)
+async def get_standup(
+    since_hours: int | None = Query(None, ge=1, le=standup.MAX_SINCE_HOURS),
+    owner: str | None = None,
+    sprint: int | None = None,
+    date: date_type | None = None,
+    viewer_email: str | None = None,
+    tz_offset_minutes: int = Query(0, ge=-840, le=840),
+) -> dict:
+    # User-facing default is "today". Pass since_hours explicitly for the original
+    # rolling-window behavior; the two window shapes are mutually exclusive.
+    if date is not None and since_hours is not None:
+        raise HTTPException(422, "pass either date or since_hours, not both")
+    effective_date = date or (datetime.now(timezone.utc).date() if since_hours is None else None)
+    return await run_in_threadpool(
+        _vq_call,
+        standup.standup,
+        since_hours,
+        owner,
+        sprint,
+        effective_date.isoformat() if effective_date else None,
+        viewer_email,
+        tz_offset_minutes,
+    )
 
 
 @router.get("/sprint/current")
@@ -272,6 +294,9 @@ async def register_agent(body: RegisterAgent) -> dict:
         body.workdirs,
         body.harness,
         body.model,
+        body.owner_email,
+        body.owner_display_name,
+        body.owner_aliases,
     )
     log.info(
         "register_agent ok agent_id=%s owner=%s repo=%s branch=%s harness=%s model=%s",

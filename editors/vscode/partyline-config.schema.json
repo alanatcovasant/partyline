@@ -16,6 +16,25 @@
       "type": "string",
       "default": "dev-eastus2",
       "description": "Databricks CLI profile for token acquisition"
+    },
+    "owner": {
+      "type": "string",
+      "description": "Canonical human owner for this seat, preferably the GitHub login. Copied from ~/.partyline/user.json by partyline init."
+    },
+    "ownerEmail": {
+      "type": "string",
+      "description": "Email of the human owner; lets the dashboard resolve the current viewer to this owner."
+    },
+    "ownerDisplayName": {
+      "type": "string",
+      "description": "Display name of the human owner."
+    },
+    "ownerAliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Legacy handles/emails that should roll up to the same human owner."
     }
   },
   "additionalProperties": false

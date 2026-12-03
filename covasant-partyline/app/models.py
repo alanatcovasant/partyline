@@ -74,6 +74,18 @@ class RegisterAgent(BaseModel):
     repo: str = Field(..., description="Repository the agent works against")
     branch: str | None = None
     display_name: str | None = None
+    owner_email: str | None = Field(
+        None,
+        description="Email of the human who owns this seat (optional; used to resolve dashboard viewers)",
+    )
+    owner_display_name: str | None = Field(
+        None,
+        description="Display name of the human who owns this seat (optional)",
+    )
+    owner_aliases: list[str] = Field(
+        default_factory=list,
+        description="Legacy handles/emails that map to the same human owner (optional)",
+    )
     # Optional client fingerprint. Not every harness can report these — omit when unknown.
     # Re-register with omit/null preserves previously stored values (COALESCE); use
     # PATCH /api/agents/{id}/runtime to change or clear mid-session.
@@ -96,7 +108,7 @@ class RegisterAgent(BaseModel):
     def _check_workdirs(cls, v: list[str]) -> list[str]:
         return [_canonical(p) for p in v]
 
-    @field_validator("harness", "model", "display_name")
+    @field_validator("harness", "model", "display_name", "owner_email", "owner_display_name")
     @classmethod
     def _optional_text(cls, v: str | None) -> str | None:
         return _blank_to_none(v)

@@ -312,12 +312,23 @@ CREATE TABLE IF NOT EXISTS agents (
     repo           TEXT NOT NULL,
     branch         TEXT,
     display_name   TEXT,
+    owner_email    TEXT,
+    owner_display_name TEXT,
+    owner_aliases  JSONB NOT NULL DEFAULT '[]'::jsonb,
     -- Optional client fingerprint (harness + model). Nullable: not every runtime can
     -- report them. Keep this comment semicolon-free: _SCHEMA is split on the semicolon.
     harness        TEXT,
     model          TEXT,
     registered_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
     last_heartbeat TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS owner_aliases (
+    alias          TEXT PRIMARY KEY,
+    owner          TEXT NOT NULL,
+    source_agent_id TEXT,
+    created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 CREATE TABLE IF NOT EXISTS messages (
@@ -592,6 +603,19 @@ _MIGRATIONS = [
     # preserves via COALESCE in register_agent — mid-session updates use update_agent_runtime.
     "ALTER TABLE agents ADD COLUMN IF NOT EXISTS harness TEXT",
     "ALTER TABLE agents ADD COLUMN IF NOT EXISTS model TEXT",
+    # Human/seat attribution for standup: the per-clone config can carry the human's
+    # canonical owner, email, display name, and legacy aliases; registration copies them
+    # here so the server can resolve dashboard users and seats without reading local files.
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS owner_email TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS owner_display_name TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS owner_aliases JSONB NOT NULL DEFAULT '[]'::jsonb",
+    """CREATE TABLE IF NOT EXISTS owner_aliases (
+        alias          TEXT PRIMARY KEY,
+        owner          TEXT NOT NULL,
+        source_agent_id TEXT,
+        created_at     TIMESTAMPTZ NOT NULL DEFAULT now(),
+        updated_at     TIMESTAMPTZ NOT NULL DEFAULT now()
+    )""",
     # Sprint operational tracking (sprints, sprint_events, sprint_items)
     """CREATE TABLE IF NOT EXISTS sprints (
         sprint_number INTEGER PRIMARY KEY,
@@ -736,6 +760,9 @@ def register_agent(
     workdirs: list[str] | None = None,
     harness: str | None = None,
     model: str | None = None,
+    owner_email: str | None = None,
+    owner_display_name: str | None = None,
+    owner_aliases: list[str] | None = None,
 ) -> dict:
     """Register (or refresh) an agent, optionally taking territory.
 
@@ -751,19 +778,42 @@ def register_agent(
     re-register.
     """
     with get_pool().connection() as conn:
+        aliases = sorted({a.strip() for a in (owner_aliases or []) if a and a.strip()})
         row = conn.execute(
-            """INSERT INTO agents (agent_id, owner, repo, branch, display_name, harness, model)
-               VALUES (%s, %s, %s, %s, %s, %s, %s)
+            """INSERT INTO agents (agent_id, owner, repo, branch, display_name, harness, model,
+                                  owner_email, owner_display_name, owner_aliases)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (agent_id) DO UPDATE
                  SET owner = EXCLUDED.owner, repo = EXCLUDED.repo,
                      branch = EXCLUDED.branch, display_name = EXCLUDED.display_name,
                      harness = COALESCE(EXCLUDED.harness, agents.harness),
                      model = COALESCE(EXCLUDED.model, agents.model),
+                     owner_email = COALESCE(EXCLUDED.owner_email, agents.owner_email),
+                     owner_display_name = COALESCE(EXCLUDED.owner_display_name, agents.owner_display_name),
+                     owner_aliases = CASE WHEN EXCLUDED.owner_aliases <> '[]'::jsonb
+                                          THEN EXCLUDED.owner_aliases ELSE agents.owner_aliases END,
                      last_heartbeat = now()
                RETURNING agent_id, owner, repo, branch, display_name, harness, model,
-                         registered_at, last_heartbeat""",
-            (agent_id, owner, repo, branch, display_name, harness, model),
+                         owner_email, owner_display_name, owner_aliases, registered_at, last_heartbeat""",
+            (agent_id, owner, repo, branch, display_name, harness, model,
+             owner_email, owner_display_name, json.dumps(aliases)),
         ).fetchone()
+
+        # Registration is the enrollment path for human identity. The local clone config is
+        # not visible to the server, so the aliases it carries are copied here. Keys are
+        # lowercase because GitHub logins/emails are case-insensitive for our rollup use.
+        alias_values = {owner.strip().lower(), *(a.strip().lower() for a in aliases)}
+        if owner_email:
+            alias_values.add(owner_email.strip().lower())
+        for alias in sorted(a for a in alias_values if a):
+            conn.execute(
+                """INSERT INTO owner_aliases (alias, owner, source_agent_id, updated_at)
+                   VALUES (%s, %s, %s, now())
+                   ON CONFLICT (alias) DO UPDATE
+                     SET owner = EXCLUDED.owner, source_agent_id = EXCLUDED.source_agent_id,
+                         updated_at = now()""",
+                (alias, owner, agent_id),
+            )
         _extend_workdir_claims(conn, agent_id)
         conn.commit()
 
@@ -906,7 +956,7 @@ def list_agents(active_within_seconds: int | None = None, include_stale: bool = 
     with get_pool().connection() as conn:
         rows = conn.execute(
             f"""SELECT a.agent_id, a.owner, a.repo, a.branch, a.display_name,
-                      a.harness, a.model,
+                      a.harness, a.model, a.owner_email, a.owner_display_name, a.owner_aliases,
                       a.registered_at, a.last_heartbeat,
                       EXTRACT(EPOCH FROM (now() - a.last_heartbeat))::BIGINT
                           AS heartbeat_age_seconds,

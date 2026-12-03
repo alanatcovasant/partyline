@@ -85,3 +85,84 @@ async def test_standup_rolls_up_by_owner(client):
             conn.execute("DELETE FROM event_subscriptions WHERE agent_id = ANY(%s)", ([a1, a2, b1],))
             conn.execute("DELETE FROM agents WHERE agent_id = ANY(%s)", ([a1, a2, b1],))
             conn.commit()
+
+
+@pytest.mark.anyio
+async def test_standup_date_window_resolves_viewer_email_and_owner_alias(client):
+    from app import db
+
+    sfx = uuid4().hex[:8]
+    canonical = f"zz_owner_{sfx}"
+    legacy = f"zz_legacy_{sfx}"
+    other = f"zz_other_{sfx}"
+    email = f"zz.{sfx}@example.com"
+    agent = f"zz_agent_{sfx}"
+    other_agent = f"zz_other_agent_{sfx}"
+    sprint_no = 98900000 + int(sfx[:5], 16)
+    day = "2099-01-15"
+    try:
+        r = await client.post("/api/agents", json={
+            "agent_id": agent, "owner": canonical, "repo": "zz/su",
+            "owner_email": email, "owner_display_name": "ZZ Owner",
+            "owner_aliases": [legacy],
+        })
+        assert r.status_code == 200, r.text
+        assert r.json()["owner_email"] == email
+        await client.post("/api/agents", json={"agent_id": other_agent, "owner": other, "repo": "zz/su"})
+
+        with db.get_pool().connection() as conn:
+            rows = conn.execute("SELECT alias, owner FROM owner_aliases WHERE alias IN (%s, %s)", (legacy.lower(), canonical.lower())).fetchall()
+            assert {r["alias"]: r["owner"] for r in rows}[legacy.lower()] == canonical
+            conn.execute("INSERT INTO sprints (sprint_number, title) VALUES (%s, 'zz standup date')", (sprint_no,))
+            conn.execute(
+                """INSERT INTO sprint_items (sprint_number, repo, issue_number, title, stage, points, owner, updated_at)
+                   VALUES (%s, 'zz/su', 10, 'alias shipped', '2', 2, %s, '2099-01-15T12:00:00+00:00')""",
+                (sprint_no, legacy))
+            conn.execute(
+                """INSERT INTO sprint_items (sprint_number, repo, issue_number, title, stage, points, owner, updated_at)
+                   VALUES (%s, 'zz/su', 11, 'other shipped', '2', 2, %s, '2099-01-15T12:00:00+00:00')""",
+                (sprint_no, other))
+            conn.execute(
+                """INSERT INTO sprint_items (sprint_number, repo, issue_number, title, stage, points, owner, updated_at)
+                   VALUES (%s, 'zz/su', 12, 'outside day', '2', 2, %s, '2099-01-16T00:30:00+00:00')""",
+                (sprint_no, legacy))
+            conn.commit()
+
+        r = await client.get("/api/standup", params={"date": day, "viewer_email": email, "tz_offset_minutes": 0})
+        assert r.status_code == 200, r.text
+        data = r.json()
+        assert data["window_mode"] == "date" and data["date"] == day
+        assert data["resolved_owner"] == canonical and data["owner_resolution"] == "viewer_email"
+        mine = [p for p in data["people"] if p["owner"] == canonical]
+        assert len(mine) == 1
+        titles = [e["title"] for e in mine[0]["completed"]]
+        assert "alias shipped" in titles
+        assert "other shipped" not in titles and "outside day" not in titles
+        assert not [p for p in data["people"] if p["owner"] == other]
+
+        # An unknown browser identity falls back to the fleet view rather than pretending to be someone.
+        unmapped = (await client.get("/api/standup", params={"date": day, "viewer_email": f"none.{sfx}@example.com"})).json()
+        assert unmapped["resolved_owner"] is None
+        assert {p["owner"] for p in unmapped["people"]} >= {canonical, other}
+
+        assert (await client.get("/api/standup", params={"date": "not-a-date"})).status_code == 422
+        assert (await client.get("/api/standup", params={"date": day, "since_hours": 24})).status_code == 422
+    finally:
+        with db.get_pool().connection() as conn:
+            conn.execute("DELETE FROM sprint_items WHERE sprint_number=%s", (sprint_no,))
+            conn.execute("DELETE FROM sprints WHERE sprint_number=%s", (sprint_no,))
+            conn.execute("DELETE FROM owner_aliases WHERE owner IN (%s, %s)", (canonical, other))
+            conn.execute("DELETE FROM agents WHERE agent_id = ANY(%s)", ([agent, other_agent],))
+            conn.commit()
+
+
+@pytest.mark.anyio
+async def test_standup_api_defaults_to_today(client):
+    from datetime import datetime, timezone
+
+    r = await client.get("/api/standup")
+    assert r.status_code == 200, r.text
+    data = r.json()
+    assert data["window_mode"] == "date"
+    assert data["date"] == datetime.now(timezone.utc).date().isoformat()
+    assert data["since_hours"] == 24

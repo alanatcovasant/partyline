@@ -39,3 +39,17 @@ def test_an_unreachable_line_does_not_stop_the_launch(monkeypatch, posts):
 
     monkeypatch.setattr(ar.cli, "_request", boom)
     assert ar.register_self("codex") is None
+
+
+def test_registration_carries_configured_human_identity(monkeypatch, posts, tmp_path):
+    monkeypatch.setattr(ar.cli, "_load_config", lambda: {
+        "agentId": "alan_repo_1", "url": "http://localhost:8000", "owner": "alanatcovasant",
+        "ownerEmail": "alan@example.com", "ownerDisplayName": "Alan", "ownerAliases": ["alan"],
+    })
+    monkeypatch.setattr(ar.cli, "_load_user_config", lambda: {})
+    assert ar.register_self("devin") == "alan_repo_1"
+    body = posts[0][3]
+    assert body["owner"] == "alanatcovasant"
+    assert body["owner_email"] == "alan@example.com"
+    assert body["owner_display_name"] == "Alan"
+    assert body["owner_aliases"] == ["alan"]

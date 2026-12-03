@@ -15,6 +15,8 @@ type StandupEntry = {
 
 type StandupPerson = {
   owner: string;
+  display_name?: string | null;
+  email?: string | null;
   agents: string[];
   completed: StandupEntry[];
   in_flight: StandupEntry[];
@@ -25,21 +27,29 @@ type StandupPerson = {
 
 type StandupData = {
   since_hours: number;
+  window_mode: "date" | "lookback";
+  date?: string | null;
+  resolved_owner?: string | null;
+  owner_resolution?: string | null;
+  available_owners?: string[];
   totals: { people: number; agents: number; shipped_points: number; completed: number; in_flight: number; open_blockers: number; waiting_on: number };
   people: StandupPerson[];
 };
 
 const SECTIONS: Array<{ key: "completed" | "in_flight" | "blocked" | "waiting_on"; label: string }> = [
   { key: "completed", label: "Completed" },
-  { key: "in_flight", label: "In Flight" },
+  { key: "in_flight", label: "In Flight (current)" },
   { key: "blocked", label: "Blocked" },
-  { key: "waiting_on", label: "Waiting On" },
+  { key: "waiting_on", label: "Waiting On (current)" },
 ];
 
 export function toStandupMarkdown(data: StandupData): string {
   const t = data.totals;
+  const title = data.window_mode === "date" && data.date
+    ? `# Daily standup — ${data.date}`
+    : `# Daily standup — last ${data.since_hours}h`;
   const lines = [
-    `# Daily standup — last ${data.since_hours}h`, "",
+    title, "",
     `Fleet: ${t.people} people, ${t.agents} agents, ${t.shipped_points} shipped points, ${t.open_blockers} open blockers, ${t.waiting_on} waiting on events.`,
   ];
   for (const person of data.people) {
@@ -66,24 +76,51 @@ function sinceFridayHours(now = new Date()): number {
   return Math.max(1, Math.round((now.getTime() - friday.getTime()) / 3_600_000));
 }
 
+function localToday(): string {
+  const d = new Date();
+  const mm = String(d.getMonth() + 1).padStart(2, "0");
+  const dd = String(d.getDate()).padStart(2, "0");
+  return `${d.getFullYear()}-${mm}-${dd}`;
+}
+
 export function StandupView() {
   const [data, setData] = useState<StandupData | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [mode, setMode] = useState<"day" | "lookback">("day");
+  const [day, setDay] = useState(localToday());
   const [windowChoice, setWindowChoice] = useState<"24" | "48" | "friday" | "custom">("24");
   const [customHours, setCustomHours] = useState(72);
-  const [ownerFilter, setOwnerFilter] = useState("");
+  const [ownerChoice, setOwnerChoice] = useState<"auto" | "all" | string>("auto");
+  const [viewerEmail, setViewerEmail] = useState("");
   const [copied, setCopied] = useState(false);
 
   const sinceHours = windowChoice === "friday" ? sinceFridayHours()
     : windowChoice === "custom" ? customHours : Number(windowChoice);
 
+  useEffect(() => {
+    fetch("/api/whoami")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((who) => setViewerEmail(who?.email || who?.user_name || ""))
+      .catch(() => {});
+  }, []);
+
   const refresh = async () => {
     setLoading(true);
     setError("");
     try {
-      const q = new URLSearchParams({ since_hours: String(sinceHours) });
-      if (ownerFilter) q.set("owner", ownerFilter);
+      const q = new URLSearchParams();
+      if (mode === "day") {
+        q.set("date", day);
+        q.set("tz_offset_minutes", String(new Date().getTimezoneOffset()));
+      } else {
+        q.set("since_hours", String(sinceHours));
+      }
+      if (ownerChoice === "auto") {
+        if (viewerEmail) q.set("viewer_email", viewerEmail);
+      } else if (ownerChoice !== "all") {
+        q.set("owner", ownerChoice);
+      }
       const res = await fetch(`/api/standup?${q.toString()}`);
       if (!res.ok) throw new Error(`HTTP ${res.status}: ${await res.text()}`);
       setData(await res.json());
@@ -94,9 +131,9 @@ export function StandupView() {
     }
   };
 
-  useEffect(() => { refresh(); }, [sinceHours, ownerFilter]);
+  useEffect(() => { refresh(); }, [mode, day, sinceHours, ownerChoice, viewerEmail]);
 
-  const owners = useMemo(() => (data?.people || []).map((p) => p.owner), [data]);
+  const owners = useMemo(() => data?.available_owners || [], [data]);
 
   const copyMarkdown = async () => {
     if (!data) return;
@@ -105,13 +142,19 @@ export function StandupView() {
     setTimeout(() => setCopied(false), 2000);
   };
 
+  const autoLabel = data?.owner_resolution === "viewer_email" && data?.resolved_owner
+    ? `Me (${data.resolved_owner})`
+    : viewerEmail
+      ? `Auto — no owner mapped for ${viewerEmail}`
+      : "Auto (current identity)";
+
   return (
     <section>
       <div className="section-header-row" style={{ alignItems: "flex-start" }}>
         <div>
           <h2 style={{ margin: 0 }}>Daily Scrum / Standup</h2>
           <p className="muted" style={{ margin: "0.25rem 0 0" }}>
-            Per-person rollup from recorded facts: shipped, in flight, blocked, and waiting on. No activity scores.
+            Per-person rollup from recorded facts. Defaults to you and today; current-state sections are labeled as current.
           </p>
         </div>
         <div style={{ display: "flex", gap: "0.5rem" }}>
@@ -126,25 +169,42 @@ export function StandupView() {
 
       <div className="progress-filters">
         <label>
-          Window:{" "}
-          <select value={windowChoice} onChange={(e) => setWindowChoice(e.target.value as typeof windowChoice)}>
-            <option value="24">Last 24h</option>
-            <option value="48">Last 48h</option>
-            <option value="friday">Since Friday</option>
-            <option value="custom">Custom hours</option>
+          View:{" "}
+          <select value={mode} onChange={(e) => setMode(e.target.value as typeof mode)}>
+            <option value="day">Calendar day</option>
+            <option value="lookback">Rolling window</option>
           </select>
         </label>
-        {windowChoice === "custom" && (
+        {mode === "day" ? (
           <label>
-            Hours:{" "}
-            <input type="number" min={1} max={720} value={customHours}
-              onChange={(e) => setCustomHours(Math.max(1, Math.min(720, Number(e.target.value) || 1)))} />
+            Date:{" "}
+            <input type="date" value={day} onChange={(e) => setDay(e.target.value || localToday())} />
           </label>
+        ) : (
+          <>
+            <label>
+              Window:{" "}
+              <select value={windowChoice} onChange={(e) => setWindowChoice(e.target.value as typeof windowChoice)}>
+                <option value="24">Last 24h</option>
+                <option value="48">Last 48h</option>
+                <option value="friday">Since Friday</option>
+                <option value="custom">Custom hours</option>
+              </select>
+            </label>
+            {windowChoice === "custom" && (
+              <label>
+                Hours:{" "}
+                <input type="number" min={1} max={720} value={customHours}
+                  onChange={(e) => setCustomHours(Math.max(1, Math.min(720, Number(e.target.value) || 1)))} />
+              </label>
+            )}
+          </>
         )}
         <label>
-          Owner:{" "}
-          <select value={ownerFilter} onChange={(e) => setOwnerFilter(e.target.value)}>
-            <option value="">All people</option>
+          Person:{" "}
+          <select value={ownerChoice} onChange={(e) => setOwnerChoice(e.target.value)}>
+            <option value="auto">{autoLabel}</option>
+            <option value="all">All people</option>
             {owners.map((o) => <option key={o} value={o}>{o}</option>)}
           </select>
         </label>
@@ -157,12 +217,19 @@ export function StandupView() {
 
       {error && <p role="alert" style={{ color: "#dc2626" }}>{error}</p>}
       {loading && !data && <p className="muted">Loading standup…</p>}
+      {data?.owner_resolution === "viewer_email" && data.resolved_owner && (
+        <p className="muted">Showing current identity: <b>{data.resolved_owner}</b></p>
+      )}
+      {viewerEmail && data && !data.resolved_owner && ownerChoice === "auto" && (
+        <p className="muted">No Partyline seat maps <b>{viewerEmail}</b> yet; showing all people. Run <code>partyline setup --owner &lt;github-login&gt; --email {viewerEmail}</code> and re-register a seat.</p>
+      )}
 
       <div className="standup-grid">
         {(data?.people || []).map((person) => (
           <article key={person.owner} className="standup-card">
             <header>
-              <b>{person.owner}</b>
+              <b>{person.display_name || person.owner}</b>
+              {person.display_name && <span className="muted"> ({person.owner})</span>}
               <span className="muted"> · {person.agents.length} agent{person.agents.length === 1 ? "" : "s"}</span>
             </header>
             {SECTIONS.map(({ key, label }) => (
@@ -186,7 +253,7 @@ export function StandupView() {
           </article>
         ))}
       </div>
-      {data && data.people.length === 0 && <p className="muted">No people match this window/owner.</p>}
+      {data && data.people.length === 0 && <p className="muted">No people match this view.</p>}
     </section>
   );
 }
