@@ -9,6 +9,7 @@ markdown. Sync tests, matching the rest of this suite.
 
 import io
 import json as _json
+import re
 from datetime import datetime, timezone
 
 from covasant_partyline import check_unread, hook
@@ -226,6 +227,7 @@ def test_check_unread_main_cursor_stop_followup(monkeypatch, capsys):
     assert "alan_partyline_cursor_1" in out["followup_message"]
     assert "#7 [question]" in out["followup_message"]
     assert "Partyline wake" in out["followup_message"]
+    assert not re.search(r"\bstop\b", out["followup_message"], re.IGNORECASE)
 
 
 def test_check_unread_main_cursor_stop_silent_when_aborted(monkeypatch, capsys):
