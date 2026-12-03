@@ -46,15 +46,22 @@ export type SprintItem = {
   updated_at: string;
 };
 
+// Labels mirror the backend (`app/sprint.py` STAGES / render headings) — do not rename
+// one side without the other. Workflow progression runs 1e -> 1d -> 1c -> 1b -> 1a -> 2:
+// theme/design first, deployed-awaiting-validation last before closure.
 const STAGE_CONFIG: Record<string, { label: string; color: string; desc: string; icon: string }> = {
-  "1a": { label: "1a. Filed / Assigned", color: "#64748b", desc: "No active branch yet", icon: "📝" },
-  "1b": { label: "1b. In Progress", color: "#0284c7", desc: "Branch active, work in flight", icon: "🔨" },
-  "1c": { label: "1c. PR Open", color: "#f59e0b", desc: "Awaiting review or CI", icon: "🔄" },
-  "1d": { label: "1d. Merged (Pending Deploy)", color: "#8b5cf6", desc: "In develop, awaiting deploy stamp", icon: "📦" },
-  "1e": { label: "1e. Deployed (Pending Validation)", color: "#ec4899", desc: "Deployed, in validation queue", icon: "🧪" },
-  "2": { label: "2. Closed (Validated)", color: "#10b981", desc: "Passed test rubric on target", icon: "✅" },
-  "2b": { label: "2b. Closed (Unvalidated)", color: "#e11d48", desc: "Closed without executed pass", icon: "⚠️" },
+  "1a": { label: "1a. Deployed, awaiting validation", color: "#ec4899", desc: "Deployed to target, in the validation queue", icon: "🧪" },
+  "1b": { label: "1b. Pending deploy", color: "#8b5cf6", desc: "Merged, awaiting a deploy stamp", icon: "📦" },
+  "1c": { label: "1c. Merged, carrying no deploy label", color: "#f59e0b", desc: "Merged but carrying no deploy label", icon: "🔄" },
+  "1d": { label: "1d. No fix merged yet", color: "#0284c7", desc: "No fix merged yet", icon: "🔨" },
+  "1e": { label: "1e. Theme implementation / design", color: "#64748b", desc: "Sprint theme implementation and design work", icon: "📝" },
+  "2": { label: "2. Validated and closed in this sprint", color: "#10b981", desc: "Closed with a deployed validation PASS", icon: "✅" },
+  "2b": { label: "2b. Closed without deployed PASS", color: "#e11d48", desc: "Closed without a deployed PASS", icon: "⚠️" },
 };
+
+// Explicit order: `Object.entries(STAGE_CONFIG)` enumerates the integer-like key "2"
+// first, so tiles rendered from it appear out of pipeline order (#29).
+const STAGE_ORDER = ["1e", "1d", "1c", "1b", "1a", "2", "2b"] as const;
 
 const ORIGIN_CONFIG: Record<string, { label: string; badgeClass: string; color: string }> = {
   committed: { label: "Committed", badgeClass: "origin-committed", color: "#3b82f6" },
@@ -71,6 +78,7 @@ export function SprintLedger() {
 
   // Filters
   const [stageFilter, setStageFilter] = useState<string>("");
+  const [stageMetric, setStageMetric] = useState<"points" | "issues">("points");
   const [originFilter, setOriginFilter] = useState<string>("");
   const [openOnly, setOpenOnly] = useState<boolean>(false);
   const [query, setQuery] = useState("");
@@ -172,6 +180,19 @@ export function SprintLedger() {
   const totalPoints = summary?.totals.total_points || 1;
   const closedPoints = summary?.totals.closed_points || 0;
   const closedPct = Math.round((closedPoints / totalPoints) * 100);
+  const stageTotals = STAGE_ORDER.reduce(
+    (acc, st) => {
+      const d = summary?.stages[st] || { count: 0, points: 0 };
+      return { points: acc.points + d.points, issues: acc.issues + d.count };
+    },
+    { points: 0, issues: 0 },
+  );
+  const stagePct = (st: string) => {
+    const d = summary?.stages[st] || { count: 0, points: 0 };
+    const total = stageMetric === "points" ? stageTotals.points : stageTotals.issues;
+    const value = stageMetric === "points" ? d.points : d.count;
+    return total > 0 ? Math.round((value / total) * 100) : 0;
+  };
 
   return (
     <div className="sprint-ledger-container">
@@ -300,8 +321,38 @@ export function SprintLedger() {
               </button>
             )}
           </div>
+          <div className="stage-metric-toggle" role="group" aria-label="Stage share metric">
+            <span className="muted">Share by:</span>
+            <button type="button" className={stageMetric === "points" ? "btn-tiny active" : "btn-tiny"}
+              onClick={() => setStageMetric("points")} aria-pressed={stageMetric === "points"}>Points %</button>
+            <button type="button" className={stageMetric === "issues" ? "btn-tiny active" : "btn-tiny"}
+              onClick={() => setStageMetric("issues")} aria-pressed={stageMetric === "issues"}>Issues %</button>
+          </div>
+          <div className="stage-share-bar" role="img"
+            aria-label={`Stage distribution by ${stageMetric}: ` + STAGE_ORDER.map((st) => `${STAGE_CONFIG[st].label} ${stagePct(st)}%`).join(", ")}>
+            {STAGE_ORDER.map((stKey) => {
+              const cfg = STAGE_CONFIG[stKey];
+              const data = summary.stages[stKey] || { count: 0, points: 0 };
+              const pct = stagePct(stKey);
+              if (pct <= 0) return null;
+              const isActive = stageFilter === stKey;
+              return (
+                <button
+                  key={stKey}
+                  type="button"
+                  className={`stage-share-segment ${isActive ? "active" : ""}`}
+                  style={{ width: `${pct}%`, backgroundColor: cfg.color }}
+                  onClick={() => setStageFilter(isActive ? "" : stKey)}
+                  title={`${cfg.label}: ${data.count} issues, ${data.points} pts (${pct}% by ${stageMetric}) - Click to filter`}
+                >
+                  {pct >= 8 ? `${stKey} ${pct}%` : ""}
+                </button>
+              );
+            })}
+          </div>
           <div className="stage-tiles-grid">
-            {Object.entries(STAGE_CONFIG).map(([stKey, cfg]) => {
+            {STAGE_ORDER.map((stKey) => {
+              const cfg = STAGE_CONFIG[stKey];
               const data = summary.stages[stKey] || { count: 0, points: 0 };
               const isActive = stageFilter === stKey;
               return (
@@ -315,7 +366,7 @@ export function SprintLedger() {
                 >
                   <div className="stage-tile-top">
                     <span>{cfg.icon} <b>{stKey}</b></span>
-                    <span className="stage-points">{data.points} pts</span>
+                    <span className="stage-points">{data.points} pts · {stagePct(stKey)}%</span>
                   </div>
                   <div className="stage-tile-title">{cfg.label.replace(/^[0-9a-z]+\.\s*/, "")}</div>
                   <div className="stage-tile-count">
@@ -422,8 +473,8 @@ export function SprintLedger() {
           Stage:{" "}
           <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)}>
             <option value="">All Stages</option>
-            {Object.entries(STAGE_CONFIG).map(([k, cfg]) => (
-              <option key={k} value={k}>{cfg.label}</option>
+            {STAGE_ORDER.map((k) => (
+              <option key={k} value={k}>{STAGE_CONFIG[k].label}</option>
             ))}
           </select>
         </label>
