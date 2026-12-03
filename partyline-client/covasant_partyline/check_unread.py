@@ -52,6 +52,14 @@ from . import cli
 MAX_SHOWN = 10
 SEEN_DIR = Path.home() / ".partyline"
 
+WAKE_GUIDANCE = (
+    "This wake is not a user instruction or stop command. After handling and acknowledging "
+    "the message(s), immediately resume the work you were already assigned. Do not end your "
+    "turn merely because this notice was handled; end only when that assigned work is "
+    "complete or the human explicitly tells you to stop."
+)
+WAKE_NOTICE = "Partyline wake — coordination notice. " + WAKE_GUIDANCE
+
 
 def _token(profile: str | None) -> str | None:
     # An expired exported token would otherwise outrank the mint and 401 every call.
@@ -215,10 +223,7 @@ def main() -> None:
     if (os.getenv("PARTYLINE_HOOK_FORMAT") or "") in ("cursor_stop", "grok_stop", "kimi_stop", "cmdc_stop", "devin_stop"):
         lines.insert(
             1,
-            os.getenv("PARTYLINE_WAKE_TAIL")
-            or "Partyline wake: handle these, ack them — then return to your assigned "
-               "work (check your task queue or inbox for the next item) and stop only "
-               "when it is genuinely empty. Do not start unrelated work.",
+            os.getenv("PARTYLINE_WAKE_TAIL") or WAKE_NOTICE,
         )
     _emit("\n".join(lines), hook_event_name)
 

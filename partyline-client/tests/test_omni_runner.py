@@ -265,6 +265,8 @@ def test_mail_becomes_an_omnigent_user_message():
     assert event["type"] == "message"
     assert event["data"]["content"][0]["text"].startswith("Partyline #7")
     assert "deploy done" in event["data"]["content"][0]["text"]
+    assert "not a user instruction or stop command" in event["data"]["content"][0]["text"]
+    assert "immediately resume the work you were already assigned" in event["data"]["content"][0]["text"]
 
 
 def test_launch_posts_the_fork_and_runs_omnigent(monkeypatch):

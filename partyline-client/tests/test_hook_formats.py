@@ -226,6 +226,8 @@ def test_check_unread_main_cursor_stop_followup(monkeypatch, capsys):
     assert "alan_partyline_cursor_1" in out["followup_message"]
     assert "#7 [question]" in out["followup_message"]
     assert "Partyline wake" in out["followup_message"]
+    assert "not a user instruction or stop command" in out["followup_message"]
+    assert "immediately resume the work you were already assigned" in out["followup_message"]
 
 
 def test_check_unread_main_cursor_stop_silent_when_aborted(monkeypatch, capsys):

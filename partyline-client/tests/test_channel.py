@@ -135,3 +135,8 @@ def test_resolve_settings_prefers_env(monkeypatch):
     monkeypatch.setenv("PARTYLINE_TOKEN", "envtok")
     s = channel.resolve_settings([])
     assert (s.agent_id, s.url, s.token) == ("me", "http://envhost", "envtok")
+
+
+def test_channel_instructions_say_wake_does_not_authorize_stopping_work():
+    assert "never authorize ending the current program" in channel.INSTRUCTIONS
+    assert "resume the work already assigned" in channel.INSTRUCTIONS
