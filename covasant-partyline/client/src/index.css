@@ -1239,6 +1239,50 @@ ul { list-style: none; margin: 0; padding: 0; }
   flex-wrap: wrap;
 }
 
+.stage-metric-toggle {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  margin-bottom: 0.5rem;
+}
+
+.stage-metric-toggle .btn-tiny.active {
+  background: rgba(59, 130, 246, 0.12);
+  border-color: #3b82f6;
+  font-weight: 600;
+}
+
+.stage-share-bar {
+  display: flex;
+  width: 100%;
+  height: 26px;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  margin-bottom: 0.75rem;
+  background: var(--bg);
+}
+
+.stage-share-segment {
+  border: 0;
+  border-right: 1px solid rgba(255, 255, 255, 0.45);
+  color: #fff;
+  font-size: 0.72rem;
+  font-weight: 600;
+  cursor: pointer;
+  overflow: hidden;
+  white-space: nowrap;
+  padding: 0 0.25rem;
+}
+
+.stage-share-segment:last-child {
+  border-right: 0;
+}
+
+.stage-share-segment.active {
+  box-shadow: inset 0 0 0 2px #3b82f6;
+}
+
 .stage-tiles-grid {
   display: grid;
   grid-template-columns: repeat(auto-fit, minmax(130px, 1fr));
