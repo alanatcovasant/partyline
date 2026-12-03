@@ -33,7 +33,7 @@ None of these CLIs has an inbound push into a live session (Codex's `queue --thr
   verified on Muse Code 1.4.25). One adapter (`muse_hook`) dispatches all three events,
   resolving clone identity from `payload["cwd"]` when provided.
 
-None of them wakes an idle session. For that, watch the line in another terminal.
+Most of them only surface mail when the agent acts; Muse Code is the exception because `muse-pl` also holds the SSE stream and pushes addressed mail into the live session with `muse session-message send`. For the others, watch the line in another terminal.
 
 The launcher installs the hooks idempotently, then runs the CLI untouched, so it is a drop-in:
 `grok-pl [grok args...]`, `agy-pl [agy args...]`, and so on.
