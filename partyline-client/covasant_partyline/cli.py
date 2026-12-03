@@ -118,6 +118,11 @@ def _print(obj: object) -> None:
 
 
 def cmd_register(a: argparse.Namespace) -> None:
+    cfg = _load_config()
+    owner = resolve_owner(a.owner, cfg)
+    if not owner:
+        raise SystemExit("register: pass --owner or set owner in .partyline/config.json / ~/.partyline/user.json")
+    human = resolve_owner_metadata(cfg)
     _print(
         _request(
             "POST",
@@ -125,12 +130,13 @@ def cmd_register(a: argparse.Namespace) -> None:
             "/api/agents",
             {
                 "agent_id": a.agent_id,
-                "owner": a.owner,
+                "owner": owner,
                 "repo": a.repo,
                 "branch": a.branch,
                 "display_name": a.display_name,
                 "harness": a.harness,
                 "model": a.model,
+                **human,
                 "workdirs": [normalize_target(d) for d in (a.workdir or [])],
             },
         )
@@ -501,6 +507,45 @@ def resolve_agent_id(cli_arg: str | None = None, cfg: dict | None = None) -> str
     return cfg.get("agentId") or cfg.get("agent_id")
 
 
+def _load_user_config() -> dict:
+    """Read ~/.partyline/user.json (the machine-level human default), or {}."""
+    try:
+        with open(Path.home() / ".partyline" / "user.json", encoding="utf-8") as f:
+            return json.load(f)
+    except (OSError, ValueError):
+        return {}
+
+
+def resolve_owner(cli_arg: str | None = None, cfg: dict | None = None) -> str | None:
+    """flag → PARTYLINE_OWNER → clone config owner → user-level owner → None."""
+    if cli_arg:
+        return cli_arg
+    env = os.getenv("PARTYLINE_OWNER")
+    if env:
+        return env
+    cfg = _load_config() if cfg is None else cfg
+    return cfg.get("owner") or _load_user_config().get("owner")
+
+
+def resolve_owner_metadata(cfg: dict | None = None) -> dict:
+    """Resolve optional human identity fields carried by clone/user config.
+
+    The per-clone config is the seat materialization; ~/.partyline/user.json is the
+    machine-level default. Flat keys are intentional: hooks can read them without
+    knowing a nested schema.
+    """
+    cfg = _load_config() if cfg is None else cfg
+    user = _load_user_config()
+    aliases = cfg.get("ownerAliases") or cfg.get("owner_aliases") or user.get("ownerAliases") or user.get("aliases") or []
+    if isinstance(aliases, str):
+        aliases = [aliases]
+    return {
+        "owner_email": cfg.get("ownerEmail") or cfg.get("owner_email") or user.get("email") or user.get("ownerEmail"),
+        "owner_display_name": cfg.get("ownerDisplayName") or cfg.get("owner_display_name") or user.get("displayName") or user.get("ownerDisplayName"),
+        "owner_aliases": [str(a) for a in aliases if str(a).strip()],
+    }
+
+
 def resolve_url(cli_arg: str | None = None, cfg: dict | None = None) -> str:
     """flag → PARTYLINE_URL → config url → localhost default.
 
@@ -687,12 +732,14 @@ def build_parser() -> argparse.ArgumentParser:
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser
     add_sprint_parser(sub)
+    from .standup import add_parser as add_standup_parser
+    add_standup_parser(sub)
     from .events import add_parser as add_events_parser
     add_events_parser(sub)
 
     sp = sub.add_parser("register", help="Register/refresh an agent")
     sp.add_argument("agent_id")
-    sp.add_argument("--owner", required=True)
+    sp.add_argument("--owner", help="Human owner (default: PARTYLINE_OWNER, clone config owner, then ~/.partyline/user.json)")
     sp.add_argument("--repo", required=True)
     sp.add_argument("--branch")
     sp.add_argument("--display-name", dest="display_name")
@@ -876,7 +923,10 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser(
         "setup", help="Once per machine: user-scope channel MCP server + `claude-pl` launcher"
     )
-    sp.add_argument("--owner", help="Your handle (e.g. alan); remembered in ~/.partyline/user.json")
+    sp.add_argument("--owner", help="Your canonical human handle, preferably GitHub login; remembered in ~/.partyline/user.json")
+    sp.add_argument("--email", help="Your work email; lets the dashboard resolve the current viewer to this owner")
+    sp.add_argument("--display-name", dest="display_name", help="Your human display name")
+    sp.add_argument("--alias", action="append", help="Legacy handle/email that should roll up to the same person (repeatable)")
     sp.add_argument("--app-url", dest="url_", help="Partyline app URL to remember for `init`")
     sp.add_argument("--databricks-profile", dest="profile_", help="Databricks profile to remember")
     sp.add_argument(

@@ -2,9 +2,10 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
 import { SprintLedger } from "./SprintLedger";
+import { StandupView } from "./StandupView";
 import { DocsView } from "./DocsView";
 
-type DashboardTab = "stream" | "sprint" | "tasks" | "vq" | "fleet" | "diag";
+type DashboardTab = "stream" | "sprint" | "tasks" | "vq" | "fleet" | "diag" | "standup";
 
 type Message = {
   id: number;
@@ -1132,12 +1133,12 @@ export function App() {
   const [subTab, setSubTab] = useState<DashboardTab>(() => {
     const p = new URLSearchParams(window.location.search);
     const t = p.get("tab") as DashboardTab;
-    if (t && ["stream", "sprint", "tasks", "vq", "fleet", "diag"].includes(t)) return t;
+    if (t && ["stream", "sprint", "tasks", "vq", "fleet", "diag", "standup"].includes(t)) return t;
     if (p.has("task") || p.has("folder")) return "tasks";
     if (p.has("sprint")) return "sprint";
     try {
       const saved = localStorage.getItem("partyline.dashboardTab") as DashboardTab;
-      if (saved && ["stream", "sprint", "tasks", "vq", "fleet", "diag"].includes(saved)) return saved;
+      if (saved && ["stream", "sprint", "tasks", "vq", "fleet", "diag", "standup"].includes(saved)) return saved;
     } catch {}
     return "stream";
   });
@@ -1597,6 +1598,13 @@ export function App() {
             >
               📊 Diagnostics &amp; Metrics
             </button>
+            <button
+              type="button"
+              className={subTab === "standup" ? "active" : ""}
+              onClick={() => handleSelectSubTab("standup")}
+            >
+              🗓️ Standup
+            </button>
           </nav>
         </div>
 
@@ -1607,6 +1615,10 @@ export function App() {
 
         {subTab === "sprint" && (
           <SprintLedger />
+        )}
+
+        {subTab === "standup" && (
+          <StandupView />
         )}
 
         {subTab === "tasks" && (

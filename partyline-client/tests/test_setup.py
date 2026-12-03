@@ -116,3 +116,55 @@ def test_posix_python_launcher_has_no_wsl_branch(tmp_path, monkeypatch):
 def test_windows_path_to_wsl():
     assert setup._windows_path_to_wsl(r"C:\Python314\python.exe") == "/mnt/c/Python314/python.exe"
     assert setup._windows_path_to_wsl("/usr/bin/python3") is None
+
+
+def test_owner_metadata_resolution_merges_clone_and_user_config(monkeypatch):
+    monkeypatch.setattr(cli, "_load_user_config", lambda: {
+        "email": "user@example.com", "displayName": "User Name", "ownerAliases": ["legacy"],
+    })
+    got = cli.resolve_owner_metadata({
+        "ownerEmail": "seat@example.com", "ownerDisplayName": "Seat Name", "ownerAliases": ["seat-alias"],
+    })
+    assert got == {
+        "owner_email": "seat@example.com",
+        "owner_display_name": "Seat Name",
+        "owner_aliases": ["seat-alias"],
+    }
+    got = cli.resolve_owner_metadata({})
+    assert got["owner_email"] == "user@example.com"
+    assert got["owner_display_name"] == "User Name"
+    assert got["owner_aliases"] == ["legacy"]
+
+
+def test_register_posts_resolved_human_metadata(monkeypatch):
+    cfg = {"owner": "alanatcovasant", "ownerEmail": "alan@example.com", "ownerAliases": ["alan"]}
+    monkeypatch.setattr(cli, "_load_config", lambda: cfg)
+    monkeypatch.setattr(cli, "_load_user_config", lambda: {})
+    sent = []
+    monkeypatch.setattr(cli, "_request", lambda method, url, path, body=None: sent.append((method, url, path, body)) or {})
+    args = cli.build_parser().parse_args(["register", "alan_repo_1", "--repo", "partyline"])
+    args.func(args)
+    body = sent[0][3]
+    assert body["owner"] == "alanatcovasant"
+    assert body["owner_email"] == "alan@example.com"
+    assert body["owner_aliases"] == ["alan"]
+
+
+def test_setup_persists_human_identity(tmp_path, monkeypatch):
+    user_file = tmp_path / "user.json"
+    monkeypatch.setattr(setup, "USER_FILE", user_file)
+    monkeypatch.setattr(setup, "ensure_login", lambda *a: None)
+    monkeypatch.setattr(setup.shutil, "which", lambda name: "/bin/true" if name in ("claude", "partyline") else None)
+    monkeypatch.setattr(setup.subprocess, "run", lambda *a, **k: type("R", (), {"returncode": 0})())
+    monkeypatch.setattr(setup, "_launchers", lambda p: [])
+    monkeypatch.setattr(setup, "install_wsl_launchers", lambda strict=False: None)
+    args = cli.build_parser().parse_args([
+        "setup", "--owner", "alanatcovasant", "--email", "alan@example.com",
+        "--display-name", "Alan Dennis", "--alias", "alan", "--alias", "alanatcovasant",
+    ])
+    setup.cmd_setup(args)
+    user = json.loads(user_file.read_text())
+    assert user["owner"] == "alanatcovasant"
+    assert user["email"] == "alan@example.com"
+    assert user["displayName"] == "Alan Dennis"
+    assert user["ownerAliases"] == ["alan", "alanatcovasant"]

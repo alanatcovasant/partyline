@@ -111,6 +111,9 @@ async def register_agent(
     workdirs: list[str] | None = None,
     harness: str | None = None,
     model: str | None = None,
+    owner_email: str | None = None,
+    owner_display_name: str | None = None,
+    owner_aliases: list[str] | None = None,
 ) -> dict:
     """Register (or refresh) this agent instance. Call once before posting/claiming.
 
@@ -124,6 +127,10 @@ async def register_agent(
     model='claude-opus-4-6'). Omit them when the runtime cannot report a value —
     re-register without them preserves whatever was stored earlier. Use
     update_agent_runtime to change or clear mid-session.
+
+    owner_email / owner_display_name / owner_aliases optionally enroll the human behind
+    this seat. They are copied from .partyline/config.json by the CLI and let standup
+    resolve dashboard viewers and legacy handles to the canonical owner.
     """
     log.info(
         "register_agent agent_id=%s owner=%s repo=%s branch=%s harness=%s model=%s",
@@ -135,7 +142,8 @@ async def register_agent(
         except InvalidTarget as exc:
             return _invalid(exc)
     result = await run_in_threadpool(
-        db.register_agent, agent_id, owner, repo, branch, display_name, workdirs, harness, model
+        db.register_agent, agent_id, owner, repo, branch, display_name, workdirs, harness, model,
+        owner_email, owner_display_name, owner_aliases,
     )
     log.info("register_agent OK agent_id=%s", agent_id)
     return result
