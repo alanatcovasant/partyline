@@ -600,6 +600,54 @@ def _warn_mint_failed(profile: str, reason: str) -> None:
     )
 
 
+TOKEN_CACHE_FILE = Path.home() / ".partyline" / "token-cache.json"
+_TOKEN_CACHE_MARGIN_S = 120  # re-mint this long before exp; a mint here can take >30s
+
+
+def _jwt_exp(token: str) -> float | None:
+    try:
+        payload = token.split(".")[1]
+        payload += "=" * (-len(payload) % 4)
+        return float(json.loads(base64.urlsafe_b64decode(payload))["exp"])
+    except Exception:
+        return None
+
+
+def _cached_token(profile: str) -> str | None:
+    """A still-valid token minted by an earlier process, or None.
+
+    Every `partyline` invocation is a new process, so without this file each call
+    re-ran `databricks auth token` (measured >30s under load, blowing the mint
+    timeout and flaking every hook/CLI call). The Databricks CLI itself caches
+    the token it hands out; this caches it one level up, keyed by profile.
+    """
+    try:
+        entry = json.loads(TOKEN_CACHE_FILE.read_text(encoding="utf-8"))[profile]
+        if entry["exp"] - time.time() > _TOKEN_CACHE_MARGIN_S:
+            return entry["token"]
+    except Exception:
+        pass
+    return None
+
+
+def _store_cached_token(profile: str, token: str) -> None:
+    exp = _jwt_exp(token)
+    if exp is None:
+        return  # only cache tokens whose expiry we can check
+    try:
+        TOKEN_CACHE_FILE.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            cache = json.loads(TOKEN_CACHE_FILE.read_text(encoding="utf-8"))
+        except Exception:
+            cache = {}
+        cache[profile] = {"token": token, "exp": exp}
+        tmp = TOKEN_CACHE_FILE.with_suffix(".tmp")
+        tmp.write_text(json.dumps(cache), encoding="utf-8")
+        tmp.replace(TOKEN_CACHE_FILE)
+    except OSError:
+        pass
+
+
 def _mint_token(profile: str, timeout: float = 30) -> str | None:
     """Best-effort Databricks OAuth token via the `databricks` CLI (stdlib subprocess only).
 
@@ -608,6 +656,9 @@ def _mint_token(profile: str, timeout: float = 30) -> str | None:
     clearer signal than a crash). The failure is loud exactly once per process: without
     the warning it surfaces downstream as the undebuggable 'HTTP 401: {}'.
     """
+    cached = _cached_token(profile)
+    if cached:
+        return cached
     try:
         out = subprocess.run(
             ["databricks", "auth", "token", "-p", profile],
@@ -622,6 +673,7 @@ def _mint_token(profile: str, timeout: float = 30) -> str | None:
         token = json.loads(out).get("access_token")
         if not token:
             raise ValueError("no access_token in `databricks auth token` output")
+        _store_cached_token(profile, token)
         return token
     except FileNotFoundError:
         _warn_mint_failed(profile, "`databricks` CLI not found on PATH")
