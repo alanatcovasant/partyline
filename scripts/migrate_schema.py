@@ -36,6 +36,7 @@ _ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(_ROOT / "covasant-partyline"))
 
 from app.db import _MIGRATIONS, _REPLICA_IDENTITY, _SCHEMA  # noqa: E402
+from app.repo_identity import migrate_sprint_item_repos  # noqa: E402
 
 SCHEMA = "partyline"
 DEFAULT_ENDPOINT = "projects/partyline/branches/production/endpoints/primary"
@@ -106,6 +107,11 @@ def main() -> None:
                 # app); on an existing db the CREATEs are no-ops. Log and continue.
                 skipped += 1
                 log.warning("skipped (%s): %.90s", type(exc).__name__, " ".join(stmt.split()))
+        stats = migrate_sprint_item_repos(conn)
+        log.info(
+            "Sprint repo identity migration: scanned=%d groups_changed=%d rows_merged=%d rows_renamed=%d",
+            stats["scanned"], stats["groups_changed"], stats["rows_merged"], stats["rows_renamed"],
+        )
     log.info("Schema migrate as owner complete: %d applied, %d skipped", ok, skipped)
 
 
