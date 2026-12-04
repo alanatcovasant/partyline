@@ -164,8 +164,16 @@ def _item_out(row: dict[str, Any]) -> dict[str, Any]:
     it["owner"] = owner
     it["assignee"] = assignee
     it["owner_agent_id"] = owner_agent_id
-    it["stage_name"] = _stage_name(it.get("stage"))
-    it["validation_result"] = it.get("latest_result")
+    stage = it.get("stage")
+    result = it.get("latest_result")
+    stage_name = _stage_name(stage)
+    # Make "validated but not closed" unmistakable to avoid re-validation waste.
+    if result == "PASS" and stage not in ("2", "2b"):
+        stage_name = f"{stage_name} (PASS — awaiting GitHub closure)"
+    elif result == "FAIL" and stage not in ("2", "2b"):
+        stage_name = f"{stage_name} (FAIL — needs fix/revalidation)"
+    it["stage_name"] = stage_name
+    it["validation_result"] = result
     it["build_stamp"] = it.get("latest_build_stamp")
     it["evidence_url"] = it.get("latest_evidence_url")
     it["prs"] = prs
