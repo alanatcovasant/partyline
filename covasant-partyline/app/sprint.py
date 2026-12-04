@@ -5,18 +5,51 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 from datetime import datetime, timezone
 from typing import Any
 
 from pydantic import BaseModel, Field
 
 from . import db
-from .repo_identity import canonical_repo
+from .repo_identity import canonical_repo, stage_rank
 
 log = logging.getLogger("partyline.sprint")
 
 STAGES = ("1a", "1b", "1c", "1d", "1e", "2", "2b")
 ORIGINS = ("committed", "spillover", "touched")
+
+# The Sprint tab labels stages by workflow position. Keep this in sync with the UI.
+STAGE_NAMES = {
+    "1a": "Deployed, awaiting validation",
+    "1b": "Pending deploy",
+    "1c": "Merged, no deploy label",
+    "1d": "No fix merged yet",
+    "1e": "Theme implementation / design",
+    "2": "Validated and closed",
+    "2b": "Closed without deployed PASS",
+}
+
+ISSUE_REF_RE = re.compile(r"(?:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+))?#(\d+)")
+
+
+def extract_issue_refs(text: str | None, default_repo: str | None = None) -> list[tuple[str, int]]:
+    """Pull issue references out of free text: ``owner/repo#12`` or a bare ``#12``.
+
+    A bare ``#12`` only counts when a ``default_repo`` is known (the message's repo), so
+    chatter about an unrelated PR does not enqueue a random sprint row.
+    """
+    if not text:
+        return []
+    out: list[tuple[str, int]] = []
+    for match in ISSUE_REF_RE.finditer(text):
+        repo, number = match.group(1), int(match.group(2))
+        if repo:
+            out.append((repo, number))
+        elif default_repo:
+            out.append((default_repo, number))
+    return list(dict.fromkeys(out))
+
 
 
 class SprintCreate(BaseModel):
@@ -72,6 +105,162 @@ class SprintSeedBatch(BaseModel):
     goals: list[dict[str, Any]] = Field(default_factory=list)
     items: list[SprintItemSeed] = Field(default_factory=list)
 
+
+
+def _json_list(value: Any) -> list[Any]:
+    if value is None:
+        return []
+    if isinstance(value, list):
+        return value
+    if isinstance(value, str):
+        try:
+            v = json.loads(value)
+            return v if isinstance(v, list) else []
+        except Exception:
+            return []
+    return []
+
+
+def _json_dict(value: Any) -> dict[str, Any]:
+    if value is None:
+        return {}
+    if isinstance(value, dict):
+        return value
+    if isinstance(value, str):
+        try:
+            v = json.loads(value)
+            return v if isinstance(v, dict) else {}
+        except Exception:
+            return {}
+    return {}
+
+
+def _stage_name(stage: str | None) -> str:
+    return STAGE_NAMES.get(stage or "", stage or "")
+
+
+def _item_out(row: dict[str, Any]) -> dict[str, Any]:
+    """Shape a sprint_items row for the API/UI.
+
+    The Sprint tab reads assignee/owner_agent_id/validation_result/build_stamp/evidence_url
+    and pr_number; the DB stores owner/latest_result/latest_build_stamp/latest_evidence_url
+    and prs[]. Expose both names so older/newer clients render the same row.
+    """
+    it = dict(row)
+    prs = _json_list(it.get("prs"))
+    owner = it.get("owner")
+    owner_s = str(owner) if owner else ""
+    meta = _json_dict(it.get("metadata"))
+    owner_agent_id = meta.get("owner_agent_id")
+    assignee = meta.get("assignee") or it.get("assignee")
+    if not assignee:
+        if owner_agent_id:
+            assignee = meta.get("github_assignee")
+        elif "@" not in owner_s and " " not in owner_s and "_" in owner_s and owner_s.lower() == owner_s:
+            owner_agent_id = owner_s
+            assignee = meta.get("github_assignee")
+        else:
+            assignee = owner
+    it["owner"] = owner
+    it["assignee"] = assignee
+    it["owner_agent_id"] = owner_agent_id
+    it["stage_name"] = _stage_name(it.get("stage"))
+    it["validation_result"] = it.get("latest_result")
+    it["build_stamp"] = it.get("latest_build_stamp")
+    it["evidence_url"] = it.get("latest_evidence_url")
+    it["prs"] = prs
+    it["pr_number"] = prs[-1] if prs else it.get("pr_number")
+    it["branch"] = it.get("branch") or meta.get("branch")
+    it["commit_sha"] = it.get("commit_sha") or meta.get("commit_sha")
+    it["deploy_target"] = it.get("deploy_target") or meta.get("deploy_target")
+    return it
+
+
+def _issue_ref(repo: str, issue_number: int) -> str:
+    return f"issue:{canonical_repo(repo).lower()}#{issue_number}"
+
+
+def _active_sprint_numbers(conn) -> list[int]:
+    rows = conn.execute(
+        "SELECT sprint_number FROM sprints WHERE status = 'active' ORDER BY sprint_number DESC"
+    ).fetchall()
+    if rows:
+        return [int(r["sprint_number"]) for r in rows]
+    row = conn.execute("SELECT sprint_number FROM sprints ORDER BY sprint_number DESC LIMIT 1").fetchone()
+    return [int(row["sprint_number"])] if row else []
+
+
+def enqueue_refresh(conn, repo: str, issue_number: int, *, reason: str, source: str, requested_by: str | None = None,
+                    sprint_number: int | None = None) -> list[dict[str, Any]]:
+    """Coalesce a refresh request for an issue into the active sprint queue(s).
+
+    Safe to call inside an existing transaction (uses the caller's connection).
+    Returns the queued/updated rows (possibly empty when no sprint exists).
+    """
+    repo = canonical_repo(repo)
+    nums = [sprint_number] if sprint_number is not None else _active_sprint_numbers(conn)
+    out: list[dict[str, Any]] = []
+    for num in nums:
+        row = conn.execute(
+            """INSERT INTO sprint_refresh_queue
+                   (sprint_number, repo, issue_number, reason, source, requested_by, requested_at, state)
+               VALUES (%s, %s, %s, %s, %s, %s, now(), 'pending')
+               ON CONFLICT (sprint_number, repo, issue_number) DO UPDATE
+               SET reason = EXCLUDED.reason,
+                   source = EXCLUDED.source,
+                   requested_by = COALESCE(EXCLUDED.requested_by, sprint_refresh_queue.requested_by),
+                   requested_at = now(),
+                   state = CASE WHEN sprint_refresh_queue.state = 'running' THEN sprint_refresh_queue.state ELSE 'pending' END,
+                   last_error = CASE WHEN sprint_refresh_queue.state = 'running' THEN sprint_refresh_queue.last_error ELSE NULL END
+               RETURNING *""",
+            (num, repo, issue_number, reason, source, requested_by),
+        ).fetchone()
+        if row:
+            out.append(dict(row))
+    return out
+
+
+def enqueue_refresh_refs(refs: list[tuple[str, int]], *, reason: str, source: str, requested_by: str | None = None) -> list[dict[str, Any]]:
+    if not refs:
+        return []
+    with db.get_pool().connection() as conn:
+        out: list[dict[str, Any]] = []
+        for repo, issue_number in dict.fromkeys(refs):
+            out.extend(enqueue_refresh(conn, repo, issue_number, reason=reason, source=source, requested_by=requested_by))
+        conn.commit()
+    return out
+
+
+def list_refresh_queue(sprint_number: int, state: str | None = None, limit: int = 200) -> list[dict[str, Any]]:
+    with db.get_pool().connection() as conn:
+        where = ["sprint_number = %s"]
+        params: list[Any] = [sprint_number]
+        if state:
+            where.append("state = %s")
+            params.append(state)
+        params.append(limit)
+        rows = conn.execute(
+            f"SELECT * FROM sprint_refresh_queue WHERE {' AND '.join(where)} ORDER BY requested_at DESC, id DESC LIMIT %s",
+            tuple(params),
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def mark_refresh(ref_id: int, *, state: str, error: str | None = None) -> dict[str, Any] | None:
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            """UPDATE sprint_refresh_queue
+               SET state = %s,
+                   attempts = attempts + CASE WHEN %s = 'running' THEN 0 ELSE 1 END,
+                   last_attempt_at = CASE WHEN %s = 'running' THEN now() ELSE last_attempt_at END,
+                   last_error = %s,
+                   refreshed_at = CASE WHEN %s = 'done' THEN now() ELSE refreshed_at END
+               WHERE id = %s
+               RETURNING *""",
+            (state, state, state, error, state, ref_id),
+        ).fetchone()
+        conn.commit()
+        return dict(row) if row else None
 
 def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
     with db.get_pool().connection() as conn:
@@ -392,13 +581,147 @@ def list_items(
             where.append("origin = %s")
             params.append(origin)
         if owner:
-            where.append("owner = %s")
-            params.append(owner)
+            # Match either the stored owner or the derived assignee/agent metadata.
+            where.append("(owner = %s OR COALESCE(metadata->>'assignee','') = %s OR COALESCE(metadata->>'owner_agent_id','') = %s)")
+            params.extend([owner, owner, owner])
 
         params.append(limit)
         sql = f"SELECT * FROM sprint_items WHERE {' AND '.join(where)} ORDER BY stage, issue_number LIMIT %s"
         rows = conn.execute(sql, tuple(params)).fetchall()
-        return [dict(r) for r in rows]
+        return [_item_out(dict(r)) for r in rows]
+
+
+class GithubIssueSnapshot(BaseModel):
+    repo: str = Field(min_length=1, max_length=200)
+    issue_number: int = Field(ge=1)
+    title: str | None = None
+    state: str | None = None  # open/closed
+    assignees: list[str] = Field(default_factory=list)
+    labels: list[str] = Field(default_factory=list)
+    html_url: str | None = None
+    closed_at: str | None = None
+    merged_prs: list[int] = Field(default_factory=list)
+    build_stamp: str | None = None
+    result: str | None = None
+    evidence_url: str | None = None
+
+
+class GithubSyncBatch(BaseModel):
+    items: list[GithubIssueSnapshot] = Field(default_factory=list)
+    source: str = "github-sync"
+    actor: str | None = None
+
+
+def _labels_set(labels: list[str]) -> set[str]:
+    return {str(x).strip().lower() for x in labels if str(x).strip()}
+
+
+def _stage_from_github(snapshot: GithubIssueSnapshot, current_stage: str | None) -> str | None:
+    """Project GitHub facts onto a sprint stage, never regressing progress."""
+    labels = _labels_set(snapshot.labels)
+    current = current_stage or "1d"
+    proposed = current
+    # Evidence from GitHub/deploy labels/merged PRs.
+    if "deployed" in labels:
+        proposed = "1a"
+    elif "pending-deploy" in labels:
+        proposed = "1b" if stage_rank(current) < stage_rank("1b") else current
+    if snapshot.merged_prs and stage_rank(proposed) < stage_rank("1b") and stage_rank(current) < stage_rank("1b"):
+        proposed = "1b"
+    # Closure is authoritative from GitHub state.
+    state = (snapshot.state or "").lower()
+    if state == "closed" or snapshot.closed_at:
+        # A validated closure keeps PASS evidence; otherwise it's closed-without-PASS.
+        if snapshot.result == "PASS":
+            proposed = "2"
+        elif current == "2":
+            proposed = "2"
+        else:
+            proposed = "2b"
+    # Never regress.
+    if stage_rank(proposed) < stage_rank(current):
+        return current
+    return proposed
+
+
+def apply_github_snapshot(conn, sprint_number: int, snapshot: GithubIssueSnapshot, *, source: str, actor: str | None) -> dict[str, Any]:
+    repo = canonical_repo(snapshot.repo)
+    row = conn.execute(
+        """SELECT * FROM sprint_items WHERE sprint_number=%s AND repo=%s AND issue_number=%s FOR UPDATE""",
+        (sprint_number, repo, snapshot.issue_number),
+    ).fetchone()
+    now_ts = datetime.now(timezone.utc)
+    labels = list(dict.fromkeys([str(x).strip() for x in snapshot.labels if str(x).strip()]))
+    assignees = [a for a in (snapshot.assignees or []) if a]
+    primary_assignee = assignees[0] if assignees else None
+    merged_prs = [int(p) for p in snapshot.merged_prs if p]
+    if not row:
+        # Don't create sprint rows from arbitrary refreshes; only refresh issues already tracked.
+        return {"issue_number": snapshot.issue_number, "repo": repo, "created": False, "skipped": "not-in-sprint"}
+
+    current = dict(row)
+    current_prs = _json_list(current.get("prs"))
+    for pr in merged_prs:
+        if pr not in current_prs:
+            current_prs.append(pr)
+    meta = _json_dict(current.get("metadata"))
+    meta.update({"github_assignees": assignees, "github_labels": labels, "github_state": snapshot.state,
+                 "github_synced_at": now_ts.isoformat(), "github_source": source})
+    if primary_assignee:
+        meta["assignee"] = primary_assignee
+        meta["github_assignee"] = primary_assignee
+    if snapshot.html_url:
+        meta["github_url"] = snapshot.html_url
+    # Preserve explicit PASS evidence/result; GitHub sync may add but not erase it.
+    next_result = current.get("latest_result") or snapshot.result
+    if current.get("latest_result") == "PASS":
+        next_result = "PASS"
+    next_stage = _stage_from_github(snapshot, current.get("stage")) or current.get("stage") or "1d"
+    # If we already have PASS evidence, a closed issue becomes validated-closed.
+    if (snapshot.state or "").lower() == "closed" and next_result == "PASS":
+        next_stage = "2"
+    next_owner = primary_assignee or current.get("owner")
+    next_evidence = current.get("latest_evidence_url") or snapshot.evidence_url
+    next_build = current.get("latest_build_stamp") or snapshot.build_stamp
+    conn.execute(
+        """UPDATE sprint_items
+           SET title = COALESCE(%s, title),
+               owner = %s,
+               stage = %s,
+               latest_result = %s,
+               latest_build_stamp = %s,
+               latest_evidence_url = %s,
+               prs = %s,
+               metadata = %s,
+               last_touched_at = %s,
+               updated_at = %s
+           WHERE sprint_number=%s AND repo=%s AND issue_number=%s""",
+        (snapshot.title, next_owner, next_stage, next_result, next_build, next_evidence,
+         json.dumps(current_prs), json.dumps(meta), now_ts, now_ts,
+         sprint_number, repo, snapshot.issue_number),
+    )
+    return {"issue_number": snapshot.issue_number, "repo": repo, "created": False, "stage": next_stage,
+            "owner": next_owner, "assignee": primary_assignee}
+
+
+def github_sync(sprint_number: int, batch: GithubSyncBatch) -> dict[str, Any]:
+    results = []
+    with db.get_pool().connection() as conn:
+        # ensure sprint exists
+        row = conn.execute("SELECT 1 FROM sprints WHERE sprint_number=%s", (sprint_number,)).fetchone()
+        if not row:
+            raise LookupError(f"sprint {sprint_number} not found")
+        for snap in batch.items:
+            results.append(apply_github_snapshot(conn, sprint_number, snap, source=batch.source, actor=batch.actor))
+            # mark queue row done if present
+            conn.execute(
+                """UPDATE sprint_refresh_queue
+                   SET state='done', refreshed_at=now(), last_error=NULL, last_attempt_at=now(), attempts=attempts+1
+                   WHERE sprint_number=%s AND repo=%s AND issue_number=%s""",
+                (sprint_number, canonical_repo(snap.repo), snap.issue_number),
+            )
+        conn.commit()
+    return {"sprint_number": sprint_number, "updated": len(results), "items": results}
 
 
 def seed_items(batch: SprintSeedBatch) -> dict[str, Any]:

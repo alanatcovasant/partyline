@@ -471,6 +471,27 @@ CREATE INDEX IF NOT EXISTS idx_sprint_items_stage
 CREATE INDEX IF NOT EXISTS idx_sprint_items_origin
     ON sprint_items (sprint_number, origin);
 
+-- Refresh queue: signals (claims, releases, GH mentions, sprint events) enqueue an issue
+-- so a sync can re-read GitHub for it. One row per issue, coalesced on re-request.
+CREATE TABLE IF NOT EXISTS sprint_refresh_queue (
+    id              BIGSERIAL PRIMARY KEY,
+    sprint_number   INTEGER NOT NULL REFERENCES sprints(sprint_number) ON DELETE CASCADE,
+    repo            TEXT NOT NULL,
+    issue_number    INTEGER NOT NULL,
+    reason          TEXT NOT NULL,
+    source          TEXT,
+    requested_by    TEXT,
+    requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    state           TEXT NOT NULL DEFAULT 'pending',
+    attempts        INTEGER NOT NULL DEFAULT 0,
+    last_attempt_at TIMESTAMPTZ,
+    last_error      TEXT,
+    refreshed_at    TIMESTAMPTZ,
+    UNIQUE (sprint_number, repo, issue_number)
+);
+CREATE INDEX IF NOT EXISTS idx_sprint_refresh_queue_pending
+    ON sprint_refresh_queue (sprint_number, state, requested_at);
+
 CREATE TABLE IF NOT EXISTS domain_events (
     id              BIGSERIAL PRIMARY KEY,
     event_type      TEXT        NOT NULL,
@@ -685,6 +706,23 @@ _MIGRATIONS = [
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_items_sprint_repo_issue ON sprint_items (sprint_number, repo, issue_number)",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_stage ON sprint_items (sprint_number, stage)",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_origin ON sprint_items (sprint_number, origin)",
+    """CREATE TABLE IF NOT EXISTS sprint_refresh_queue (
+        id              BIGSERIAL PRIMARY KEY,
+        sprint_number   INTEGER NOT NULL REFERENCES sprints(sprint_number) ON DELETE CASCADE,
+        repo            TEXT NOT NULL,
+        issue_number    INTEGER NOT NULL,
+        reason          TEXT NOT NULL,
+        source          TEXT,
+        requested_by    TEXT,
+        requested_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+        state           TEXT NOT NULL DEFAULT 'pending',
+        attempts        INTEGER NOT NULL DEFAULT 0,
+        last_attempt_at TIMESTAMPTZ,
+        last_error      TEXT,
+        refreshed_at    TIMESTAMPTZ,
+        UNIQUE (sprint_number, repo, issue_number)
+    )""",
+    "CREATE INDEX IF NOT EXISTS idx_sprint_refresh_queue_pending ON sprint_refresh_queue (sprint_number, state, requested_at)",
     # Event subscriptions & dependency notifications (#20)
     """CREATE TABLE IF NOT EXISTS domain_events (
         id              BIGSERIAL PRIMARY KEY,
@@ -1375,6 +1413,31 @@ def post_message(
                 ),
             ),
         )
+        # Signal: GH issue mentions are a hint the sprint row should be re-read from GitHub.
+        try:
+            from . import sprint as _sprint
+            refs: list[tuple[str, int]] = []
+            # Structured issue_ref like "owner/repo#123" or "issue:owner/repo#123"
+            if issue_ref:
+                m = re.match(r"(?i)^(?:issue:)?([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$", issue_ref.strip())
+                if m:
+                    refs.append((m.group(1), int(m.group(2))))
+                else:
+                    m2 = re.match(r"(?i)^#?([0-9]+)$", issue_ref.strip())
+                    if m2 and repo:
+                        refs.append((repo, int(m2.group(1))))
+            # Free-text mentions (payload/summary) — only enqueue when a repo is known.
+            text = "\n".join(x for x in [summary, payload] if isinstance(x, str))
+            refs.extend(_sprint.extract_issue_refs(text, default_repo=repo))
+            # Also the resource_path itself may be an issue ref.
+            if isinstance(resource_path, str):
+                m = re.match(r"(?i)^issue:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$", resource_path)
+                if m:
+                    refs.append((m.group(1), int(m.group(2))))
+            for rrepo, rnum in dict.fromkeys(refs):
+                _sprint.enqueue_refresh(conn, rrepo, rnum, reason="issue-mentioned", source="message", requested_by=agent_id)
+        except Exception:
+            log.warning("post_message: sprint refresh enqueue failed", exc_info=True)
         conn.commit()
     # Reported on the write, not left for the sender to infer from silence later.
     row["recipient_presence"] = recipient_presence
@@ -1596,6 +1659,16 @@ def claim_targets(
                 ).fetchone()
             )
         _heartbeat(conn, agent_id)
+        # Signal: claiming an issue is a strong hint the sprint row is stale.
+        try:
+            from . import sprint as _sprint
+            for path, _rtype in targets:
+                if isinstance(path, str) and path.lower().startswith("issue:"):
+                    m = re.match(r"(?i)^issue:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$", path)
+                    if m:
+                        _sprint.enqueue_refresh(conn, m.group(1), int(m.group(2)), reason="issue-claimed", source="claim", requested_by=agent_id)
+        except Exception:
+            log.warning("claim_targets: sprint refresh enqueue failed", exc_info=True)
         conn.commit()
     log.info("claim_targets ACQUIRED agent_id=%s targets=%s", agent_id, [t[0] for t in targets])
     return True, rows, None
@@ -1647,6 +1720,13 @@ def release_resource(agent_id: str, repo: str | None, branch: str | None, resour
     released = row is not None
     log.info("release_resource agent_id=%s resource=%s released=%s", agent_id, resource_path, released)
     if released:
+        try:
+            from . import sprint as _sprint
+            m = re.match(r"(?i)^issue:([A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+)#([0-9]+)$", resource_path or "")
+            if m:
+                _sprint.enqueue_refresh_refs([(m.group(1), int(m.group(2)))], reason="issue-released", source="release", requested_by=agent_id)
+        except Exception:
+            log.warning("release_resource: sprint refresh enqueue failed", exc_info=True)
         from . import events
 
         events.emit_internal(
