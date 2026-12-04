@@ -45,8 +45,8 @@ The same real-world fact is represented multiple times (GitHub labels `deployed`
 
 ### 1.4 Observed failure modes (evidence)
 
-1. **Validated-but-stuck (the 2026-12-04 grooming):** 90 items in 1a, 88 with build stamps, 64 with PRs, 12 PASS+evidence, 16 PASS without evidence. 34 PASS-stuck across 1a/1b/1d. `validation_passed` recorded PASS but did not advance stage (payload.close missing) → agents see "needs validation" and rework. 11/12 sampled PASS+evidence 1a items were OPEN on GitHub, 1 CLOSED (#6098) — i.e. validation done, GitHub closure lagging, ledger showed "awaiting validation".
-2. **False PASS / no evidence:** 20 items with PASS but no evidence URL/build (e.g. #1117, #3987, #2571, #2912) — not promotable; truth unknown.
+1. **Validated-but-stuck (the 2026-12-04 grooming):** 90 items in 1a, 88 with build stamps, 64 with PRs, 12 PASS+evidence, 16 PASS without evidence. 34 PASS-stuck across 1a/1b/1d. Post-grooming: 1a count=80, PASS+evidence in 1a=0 (14 promoted to stage 2), 16 PASS-no-evidence remain in 1a; 97 total PASS-no-evidence across all stages. `validation_passed` recorded PASS but did not advance stage (payload.close missing) → agents see "needs validation" and rework. 11/12 sampled PASS+evidence 1a items were OPEN on GitHub, 1 CLOSED (#6098) — i.e. validation done, GitHub closure lagging, ledger showed "awaiting validation".
+2. **False PASS / no evidence:** 20 items with PASS but no evidence URL/build (e.g. #1117, #3987, #2571, #2912) — not promotable; truth unknown. Post-grooming: 16 PASS-no-evidence remain in 1a; 97 total across all stages.
 3. **GitHub/ledger drift:** #3386 CLOSED on GitHub but 1a stale owner in ledger; #3462 assigned on GitHub but rendered unassigned due to field mismatch; 1379 closed on GitHub but 2b no result.
 4. **Identity split:** repo org-move/case produced duplicate sprint rows (#31 under both `alanatcovasant/partyline` and `covasant/Aura`).
 5. **Stage semantics confusion:** backend 1a="Deployed, awaiting validation" but UI labeled 1a as "Filed/Assigned" (PR #34 open); lexical stage sort, not workflow rank.
@@ -197,4 +197,4 @@ Rule: agents must not revalidate items in `Validated (PASS) — awaiting GitHub 
 5. **S5:** backfill/migration + retire old markdown tracking.
 
 ---
-*Review note: this design is grounded in code review of `app/sprint.py`, `app/vq.py`, `app/db.py`, `app/rest.py`, `app/repo_identity.py`, `client/src/SprintLedger.tsx`, `client/src/ValidationQueue.tsx`, `partyline-client/covasant_partyline/{sprint,vq,cli}.py`, and live Sprint 18 data (90 1a items; 34 PASS-stuck; 20 PASS-no-evidence; GitHub spot checks on #3115/#3640/#2571/#2912/#3619/#6596/#1202/#2571 children).*
+*Review note: this design is grounded in code review of `app/sprint.py`, `app/vq.py`, `app/db.py`, `app/rest.py`, `app/repo_identity.py`, `client/src/SprintLedger.tsx`, `client/src/ValidationQueue.tsx`, `partyline-client/covasant_partyline/{sprint,vq,cli}.py`, and live Sprint 18 data (90 1a items pre-grooming, 80 post-grooming; 34 PASS-stuck; 20 PASS-no-evidence; 97 PASS-no-evidence across all stages; GitHub spot checks on #3115/#3640/#2571/#2912/#3619/#6596/#1202/#2571 children).*
