@@ -509,6 +509,12 @@ def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]
                 ),
             )
 
+        # Incremental trigger: any sprint event is a signal the item may need a GitHub re-read.
+        try:
+            enqueue_refresh(conn, event.repo, event.issue_number, reason=f"sprint-event:{event.event_type}",
+                            source="sprint", requested_by=event.agent_id, sprint_number=sprint_number)
+        except Exception:
+            log.warning("record_event: sprint refresh enqueue failed", exc_info=True)
         conn.commit()
 
     from . import events

@@ -551,6 +551,27 @@ def emit(body: EventEmit) -> dict[str, Any]:
 
         conn.commit()
 
+    # Incremental trigger: a deploy.completed event is a signal that deployed issues
+    # may need a GitHub re-read (assignee/labels/state may have changed).
+    if body.event_type == "deploy.completed":
+        try:
+            from . import sprint as _sprint
+            issues = attrs.get("issues") or []
+            if not issues and attrs.get("issue_number") is not None:
+                issues = [attrs.get("issue_number")]
+            if not issues and attrs.get("issue") is not None:
+                issues = [attrs.get("issue")]
+            refs = []
+            for num in issues:
+                try:
+                    refs.append((body.repo, int(num)))
+                except (TypeError, ValueError):
+                    pass
+            if refs:
+                _sprint.enqueue_refresh_refs(refs, reason="deploy-completed", source="events", requested_by=actor)
+        except Exception:
+            log.warning("events.emit: sprint refresh enqueue failed", exc_info=True)
+
     # Fan out durable addressed messages via post_message() so every existing wake/hook/unread path fires.
     notified_agents: list[str] = []
     message_ids: list[int] = []
