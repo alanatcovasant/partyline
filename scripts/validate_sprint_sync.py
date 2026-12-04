@@ -17,6 +17,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import subprocess
 import sys
 import urllib.request
 
@@ -119,9 +120,22 @@ def main() -> int:
                          _stage_from_github(snap3, "1a") == "1a", _stage_from_github(snap3, "1a")))
 
     if args.live:
+        token = None
+        profile = os.environ.get("DATABRICKS_CONFIG_PROFILE") or os.environ.get("PARTYLINE_PROFILE")
+        if profile:
+            try:
+                token = json.loads(subprocess.run(["databricks", "auth", "token", "-p", profile], capture_output=True, text=True, check=True).stdout)["access_token"]
+            except Exception:
+                token = None
+        if not token:
+            token = os.environ.get("PARTYLINE_TOKEN")
+        headers = {"Accept": "application/json"}
+        if token:
+            headers["Authorization"] = f"Bearer {token}"
+        data = None
         url = args.url.rstrip("/") + "/api/sprint/current"
         try:
-            req = urllib.request.Request(url, headers={"Accept": "application/json"})
+            req = urllib.request.Request(url, headers=headers)
             with urllib.request.urlopen(req, timeout=20) as r:
                 data = json.loads(r.read().decode())
             results.append(check("positive(live): /api/sprint/current responds", isinstance(data, dict) and "sprint_number" in data, str(data.get("sprint_number"))))
@@ -130,7 +144,7 @@ def main() -> int:
         # Shape check: items endpoint includes serialized fields (post-deploy).
         try:
             sn = data.get("sprint_number", 18) if isinstance(data, dict) else 18
-            req = urllib.request.Request(args.url.rstrip("/") + f"/api/sprint/{sn}/items?limit=1", headers={"Accept": "application/json"})
+            req = urllib.request.Request(args.url.rstrip("/") + f"/api/sprint/{sn}/items?limit=1", headers=headers)
             with urllib.request.urlopen(req, timeout=20) as r:
                 items = json.loads(r.read().decode())
             if items:
