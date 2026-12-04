@@ -82,7 +82,9 @@ def _unseen(agent_id: str, msgs: list) -> list:
     if fresh:
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(json.dumps(sorted(seen | {m.get("id") for m in fresh})[-500:]), encoding="utf-8")
+            ids = seen | {m.get("id") for m in fresh}
+            ordered = sorted(ids, key=lambda i: (not isinstance(i, int), i if isinstance(i, int) else str(i)))
+            path.write_text(json.dumps(ordered[-500:]), encoding="utf-8")
         except OSError:
             pass
     return fresh

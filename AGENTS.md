@@ -301,11 +301,11 @@ external `partyline watch` in a separate terminal is the real-time signal.
 
 Opt-in MCP: `cp .agents/mcp_config.json.example .agents/mcp_config.json` (gitignored).
 
-### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl`
+### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl`
 
-`partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl` and `muse-pl` next to `claude-pl`/`codex-pl`. Each installs its
-hooks idempotently, then runs the CLI with your arguments untouched (`grok-pl --always-approve`).
-Neither CLI has an inbound push, so neither **wakes an idle session**; both surface mail when the
+`partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl`, `muse-pl` and `opencode-pl` next to `claude-pl`/`codex-pl`. Each installs its
+hooks/plugin idempotently, then runs the CLI with your arguments untouched (`grok-pl --always-approve`).
+Only Muse Code and OpenCode currently have a real inbound push; the others surface mail when the
 agent next acts. Identity resolves from the nearest `.partyline/config.json`, as everywhere.
 
 - **Grok**: a `Stop` hook in `~/.grok/hooks/partyline.json` (`check_unread`, `PARTYLINE_HOOK_FORMAT=grok_stop`)
@@ -404,9 +404,26 @@ startup, so it shows as live from the first moment.
   / `--yolo` or approve network access when needed). Opt-in typed tools:
   `muse mcp add partyline -e DATABRICKS_CONFIG_PROFILE=dev-eastus2 -e PARTYLINE_METRICS=1 -- python -m covasant_partyline.bridge --app-name mcp-covasant-partyline --agent-id <id>`.
 
+- **OpenCode** (`opencode-pl`): launches `opencode` with arguments untouched. It writes the
+  managed plugin `~/.config/opencode/plugins/partyline.js` beside user plugins — no
+  `opencode.json` edit is needed and other plugin files are untouched. The plugin exports both
+  OpenCode plugin shapes (`PartylinePlugin` and `server`), resolves identity dynamically from the
+  session's `directory` via the nearest `.partyline/config.json`, and fails open.
+  On `session.created` it injects the recent-traffic digest with `noReply`; on `session.idle` it
+  peeks unread and injects addressed mail as a real user prompt. The plugin also spawns
+  `python -m covasant_partyline.opencode_hook watch`, which holds the Partyline SSE stream inside
+  the OpenCode process and injects newly addressed mail into the current idle session via
+  `client.session.prompt`; mail received while a session is busy is queued until `session.idle`.
+  Receiving a message never acks it. Verified against OpenCode 1.17.7 / `@opencode-ai/plugin`
+  1.17.7 (`session.created`, `session.idle`, `session.status`, `noReply` prompt injection). If a
+  deployment's plugin API moves, `partyline watch` remains the fallback. Opt-in typed tools use an
+  `mcp` block in `opencode.json` running `python -m covasant_partyline.bridge` (identity still comes
+  from `.partyline/config.json`, not a tracked agent id).
+
 Verify Grok against a stub line with `python scripts/validate_grok_pl.py`, Kimi with
 `python scripts/validate_hook_launchers.py kimi`, Cline with
-`python scripts/validate_cline_pl.py`.
+`python scripts/validate_cline_pl.py`, and OpenCode packaging/plugin shape with
+`python scripts/validate_opencode_pl.py`.
 
 ### Omnigent — `omni-pl`
 
@@ -432,10 +449,10 @@ as Omnigent's error, not as a Partyline one. Restart the Omnigent server
 Antigravity set `OMNIGENT_CLAUDE_PATH`, `OMNIGENT_CODEX_PATH`, or
 `OMNIGENT_ANTIGRAVITY_PATH` to the matching `*-pl` binary for that launch.
 The Omnigent CLI copies that path onto the terminal command. Cursor, Kimi, Devin,
-Grok, and Command Code (`cmdc`, `cmd`, `commandcode`) read the path inside the runner
+Grok, Command Code (`cmdc`, `cmd`, `commandcode`), and OpenCode read the path inside the runner
 (`OMNIGENT_CURSOR_PATH`, `OMNIGENT_KIMI_PATH`, `OMNIGENT_DEVIN_PATH`,
-`OMNIGENT_GROK_PATH`, `OMNIGENT_COMMANDCODE_PATH`), which drops it unless this
-process starts the daemon; those five also install their Partyline hooks, so the
+`OMNIGENT_GROK_PATH`, `OMNIGENT_COMMANDCODE_PATH`, `OMNIGENT_OPENCODE_PATH`), which drops it unless this
+process starts the daemon; those six also install their Partyline hooks/plugin, so the
 stock CLI still gets them. The `-native` spellings get the same attachment. Cline,
 and any harness with no row, gets a side watcher that appends Partyline mail
 arriving during the session (`OMNIGENT_URL`, default `http://100.119.119.34:8000`).

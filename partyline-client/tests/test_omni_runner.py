@@ -65,6 +65,19 @@ def test_cmdc_points_omnigent_at_cmdc_pl():
     assert plan.watch is False
 
 
+def test_opencode_points_omnigent_at_opencode_pl():
+    def which(name: str) -> str | None:
+        return {"omnigent": "/bin/omnigent", "opencode-pl": "/bin/opencode-pl"}.get(name)
+
+    plan = omni.prepare(["opencode", "--print-logs"], which)
+    assert plan.command == ("/bin/omnigent", "opencode", "--print-logs")
+    env = dict(plan.env_updates)
+    assert env["OMNIGENT_OPENCODE_PATH"] == "/bin/opencode-pl"
+    assert "OMNIGENT_OPENCODE_PATH" in env["OMNIGENT_RUNNER_ENV_PASSTHROUGH"]
+    assert plan.hooks == "opencode"
+    assert plan.watch is False
+
+
 def test_cline_watches_the_session_and_pins_no_binary():
     plan = omni.prepare(["cline"], which_ok)
     assert plan.command == ("/bin/omnigent", "cline")
@@ -100,7 +113,7 @@ def cache(tmp_path, monkeypatch):
     return path
 
 
-@pytest.mark.parametrize("name", ["cmdc", "cmd", "commandcode", "cline", "grok", "agy", "kimi"])
+@pytest.mark.parametrize("name", ["cmdc", "cmd", "commandcode", "cline", "grok", "agy", "kimi", "opencode"])
 def test_alias_layer_names_reach_omnigent_without_a_probe(name, cache):
     plan = omni.prepare([name, "--yolo"], which_ok, no_probe)
     assert plan.command == ("/bin/omnigent", name, "--yolo")

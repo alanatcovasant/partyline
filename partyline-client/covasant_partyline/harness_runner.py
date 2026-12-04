@@ -32,8 +32,13 @@ None of these CLIs has an inbound push into a live session (Codex's `queue --thr
   `~/.config/muse/settings.json` (preserving `"schema_version": 1` and user settings/hooks;
   verified on Muse Code 1.4.25). One adapter (`muse_hook`) dispatches all three events,
   resolving clone identity from `payload["cwd"]` when provided.
+- **OpenCode**: a managed JS plugin at `~/.config/opencode/plugins/partyline.js`.
+  It injects the digest on `session.created`, peeks and starts a turn on `session.idle`,
+  and holds a Partyline SSE watcher inside the plugin so mail can wake an idle session
+  through `client.session.prompt` (OpenCode 1.17.7 plugin contract; both plugin export
+  shapes are emitted).
 
-Most of them only surface mail when the agent acts; Muse Code is the exception because `muse-pl` also holds the SSE stream and pushes addressed mail into the live session with `muse session-message send`. For the others, watch the line in another terminal.
+Most of them only surface mail when the agent acts; Muse Code and OpenCode are the exceptions because their launchers/plugins can push addressed mail into a live session. For the others, watch the line in another terminal.
 
 The launcher installs the hooks idempotently, then runs the CLI untouched, so it is a drop-in:
 `grok-pl [grok args...]`, `agy-pl [agy args...]`, and so on.
@@ -63,6 +68,8 @@ GENIE_HOOKS = Path(os.environ["GENIE_HOME"]) / "hooks.json" if os.environ.get("G
     else HOME / ".genie" / "hooks.json"
 MUSE_SETTINGS = (Path(os.environ["XDG_CONFIG_HOME"]) / "muse" / "settings.json") if os.environ.get("XDG_CONFIG_HOME") \
     else (HOME / ".config" / "muse" / "settings.json")
+OPENCODE_PLUGIN = (Path(os.environ["XDG_CONFIG_HOME"]) / "opencode" / "plugins" / "partyline.js") \
+    if os.environ.get("XDG_CONFIG_HOME") else (HOME / ".config" / "opencode" / "plugins" / "partyline.js")
 KIMI_BEGIN, KIMI_END = "# >>> partyline hooks (managed by kimi-pl)", "# <<< partyline hooks"
 HOOK_TIMEOUT_S = 30
 
@@ -409,6 +416,27 @@ def install_muse_hooks(path: Path = MUSE_SETTINGS) -> bool:
     return _write_json(path, data)
 
 
+def install_opencode_hooks(path: Path = OPENCODE_PLUGIN) -> bool:
+    """Install the managed OpenCode plugin beside user plugins, idempotently.
+
+    OpenCode loads every JS/TS file in the global plugin directory, so this only
+    writes `partyline.js`; it neither edits `opencode.json` nor touches other plugin
+    files. The rendered plugin pins the interpreter that ships this package, then
+    resolves Partyline identity from the session's `directory` at runtime.
+    """
+    from . import opencode_plugin
+
+    content = opencode_plugin.render(_find_interpreter())
+    try:
+        if path.read_text(encoding="utf-8") == content:
+            return False
+    except OSError:
+        pass
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(content, encoding="utf-8", newline="\n")
+    return True
+
+
 # harness -> (executable names to look for, hook installer)
 HARNESSES = {
     "grok": (("grok",), install_grok_hooks),
@@ -420,6 +448,7 @@ HARNESSES = {
     "genie": (("genie",), install_genie_hooks),
     "cline": (("cline",), install_cline_hooks),
     "muse": (("muse",), install_muse_hooks),
+    "opencode": (("opencode",), install_opencode_hooks),
 }
 
 
@@ -475,6 +504,10 @@ def launch_muse(argv: list[str] | None = None) -> None:
     from . import muse_runner
 
     muse_runner.launch(argv)
+
+
+def launch_opencode(argv: list[str] | None = None) -> None:
+    launch("opencode", argv)
 
 
 if __name__ == "__main__":

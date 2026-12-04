@@ -69,6 +69,10 @@ check("positive: muse-pl console script and Muse hook/runner modules ship",
       "muse-pl" in eps
       and "covasant_partyline/muse_hook.py" in z.namelist()
       and "covasant_partyline/muse_runner.py" in z.namelist())
+check("positive: opencode-pl console script and OpenCode plugin modules ship",
+      "opencode-pl" in eps
+      and "covasant_partyline/opencode_hook.py" in z.namelist()
+      and "covasant_partyline/opencode_plugin.py" in z.namelist())
 
 # Databricks Apps answers an unauthenticated request with a redirect to its login page, which
 # urllib follows to a 200 HTML page: the proof of refusal is that no wheel bytes come back.
