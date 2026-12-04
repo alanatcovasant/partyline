@@ -62,6 +62,11 @@ def command(args):
         item = cli._request("POST", args.url, "/api/vq/claim",
                             {"agent_id": agent, "target": args.target, "issue_ref": args.issue})
         return _out(item)
+    if act == "retire":
+        body = {"issue_ref": args.issue, "target": args.target, "agent_id": agent, "reason": args.reason,
+                "evidence_url": args.evidence_url, "allow_failed": args.allow_failed,
+                "operation_id": args.operation_id or str(uuid4())}
+        return _out(cli._request("POST", args.url, "/api/vq/retire", body))
     if act == "record":
         body = {"issue_ref": args.issue, "target": args.target, "agent_id": agent, "exit_code": args.exit_code,
                 "executed": False, "commit": args.commit, "output_tail": args.output,
@@ -84,15 +89,20 @@ def command(args):
 def add_parser(sub):
     parser = sub.add_parser("vq", help="Validation queue: code-complete work awaiting validation on a target")
     actions = parser.add_subparsers(dest="action", required=True)
-    for action in ("enqueue", "list", "next", "record", "run", "show", "purge"):
+    for action in ("enqueue", "list", "next", "record", "run", "show", "purge", "retire"):
         p = actions.add_parser(action)
         p.add_argument("--target", required=action != "list", help="Deployed target, e.g. dev-eastus2")
-        if action in {"enqueue", "record", "run", "show"}:
+        if action in {"enqueue", "record", "run", "show", "retire"}:
             p.add_argument("--issue", required=True, help="owner/repo#NNNN")
         if action == "next":
             p.add_argument("--issue", help="Claim this item by name (needed for FAILED items)")
         if action == "list":
-            p.add_argument("--state", help="pending|claimed|validated|self_reported|failed|inconclusive")
+            p.add_argument("--state", help="pending|claimed|validated|self_reported|failed|inconclusive|retired")
+        if action == "retire":
+            p.add_argument("--reason", required=True, help="Why this item leaves the serving set")
+            p.add_argument("--evidence-url", required=True, help="http(s) link to the external validation evidence")
+            p.add_argument("--allow-failed", action="store_true", help="Retire even when the latest run FAILED")
+            p.add_argument("--operation-id", help="UUID to reuse when retrying the same disposition")
         if action == "enqueue":
             p.add_argument("--script", help="Validation command, run by `vq run`")
             p.add_argument("--proc", help="Path to the per-issue procedure file")

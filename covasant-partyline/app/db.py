@@ -278,6 +278,18 @@ CREATE TABLE IF NOT EXISTS vq_runs (
     created_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS vq_runs_item ON vq_runs(item_id, id DESC);
+CREATE TABLE IF NOT EXISTS vq_dispositions (
+    id BIGSERIAL PRIMARY KEY,
+    operation_id UUID UNIQUE NOT NULL,
+    item_id UUID NOT NULL REFERENCES vq_items(id) ON DELETE CASCADE,
+    agent_id TEXT NOT NULL,
+    reason TEXT NOT NULL,
+    evidence_url TEXT NOT NULL,
+    last_run_id BIGINT,
+    request JSONB NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS vq_dispositions_item ON vq_dispositions(item_id, id DESC);
 
 -- Work queue: a read-through MIRROR of GitHub issues (GitHub stays the source). A claim is a live row in
 -- claims keyed issue:owner/repo#N, never a column here. Keep comments semicolon-free: _SCHEMA is split on it.

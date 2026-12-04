@@ -103,6 +103,11 @@ async def vq_run(body: vq.Run) -> dict:
     return await run_in_threadpool(_vq_call, vq.record_run, body)
 
 
+@router.post("/vq/retire")
+async def vq_retire(body: vq.Retire) -> dict:
+    return await run_in_threadpool(_vq_call, vq.retire, body)
+
+
 @router.get("/vq/items")
 async def vq_list(target: str | None = None, state: str | None = None,
                   limit: int = Query(200, ge=1, le=1000)) -> list[dict]:

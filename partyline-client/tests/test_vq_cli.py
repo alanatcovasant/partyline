@@ -61,6 +61,21 @@ def test_list_and_show_are_read_only(monkeypatch):
     assert all(r[0] == "GET" for r in seen) and "state=pending" in seen[0][2]
 
 
+def test_retire_posts_disposition_with_evidence(captured):
+    _go(["vq", "retire", "--target", "dev-eastus2", "--issue", "o/r#1",
+         "--reason", "already-validated", "--evidence-url", "https://github.com/o/r/issues/1#issuecomment-1"])
+    method, _, path, body = captured[0]
+    assert (method, path) == ("POST", "/api/vq/retire")
+    assert body["reason"] == "already-validated" and body["evidence_url"].endswith("issuecomment-1")
+    assert body["allow_failed"] is False and body["operation_id"]
+
+
+def test_retire_allow_failed_flag(captured):
+    _go(["vq", "retire", "--target", "dev-eastus2", "--issue", "o/r#1", "--reason", "give up",
+         "--evidence-url", "https://example.com/e", "--allow-failed"])
+    assert captured[0][3]["allow_failed"] is True
+
+
 def test_purge_is_a_delete_on_the_target_and_needs_no_identity(monkeypatch):
     seen = []
     monkeypatch.setattr(cli, "_request", lambda *a: seen.append(a) or {})

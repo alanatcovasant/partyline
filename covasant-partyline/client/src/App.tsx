@@ -1150,6 +1150,7 @@ export function App() {
     failed: 0,
     self_reported: 0,
     claimed: 0,
+    retired: 0,
   });
 
   const handleSelectSubTab = (tab: DashboardTab) => {
@@ -1265,6 +1266,7 @@ export function App() {
             failed: 0,
             self_reported: 0,
             claimed: 0,
+            retired: 0,
           };
           for (const r of rows) {
             if (r.state === "validated") counts.validated++;
@@ -1273,6 +1275,7 @@ export function App() {
             else if (r.state === "pending") counts.pending++;
             else if (r.state === "self_reported") counts.self_reported++;
             else if (r.state === "claimed") counts.claimed++;
+            else if (r.state === "retired") counts.retired++;
           }
           setVqCounts(counts);
         })

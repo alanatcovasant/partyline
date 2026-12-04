@@ -14,7 +14,11 @@ export type VqItem = {
   last_executed?: boolean | null;
   last_commit?: string | null;
   last_run_at?: string | null;
-  state: "pending" | "claimed" | "validated" | "self_reported" | "failed" | "inconclusive";
+  state: "pending" | "claimed" | "validated" | "self_reported" | "failed" | "inconclusive" | "retired";
+  retired_by?: string | null;
+  retire_reason?: string | null;
+  retire_evidence_url?: string | null;
+  retired_at?: string | null;
 };
 
 export type VqRun = {
@@ -35,6 +39,7 @@ export type VqCounts = {
   failed: number;
   self_reported: number;
   claimed: number;
+  retired: number;
 };
 
 const STATE_META: Record<VqItem["state"], { label: string; color: string; icon: string; desc: string }> = {
@@ -44,6 +49,7 @@ const STATE_META: Record<VqItem["state"], { label: string; color: string; icon: 
   self_reported: { label: "Self-Reported", color: "#f97316", icon: "⚠", desc: "Pass claimed without runner execution" },
   claimed: { label: "Claimed", color: "#8b5cf6", icon: "🔒", desc: "Currently reserved by a validator agent" },
   pending: { label: "Pending", color: "#64748b", icon: "⏳", desc: "Awaiting execution on target deployment" },
+  retired: { label: "Retired", color: "#6b7280", icon: "⛔", desc: "Disposed by disposition with external evidence; leaves the serving set" },
 };
 
 export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: VqCounts) => void }) {
@@ -86,6 +92,7 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
         failed: 0,
         self_reported: 0,
         claimed: 0,
+        retired: 0,
       };
       for (const i of data) {
         if (i.state === "validated") counts.validated++;
@@ -94,6 +101,7 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
         else if (i.state === "pending") counts.pending++;
         else if (i.state === "self_reported") counts.self_reported++;
         else if (i.state === "claimed") counts.claimed++;
+        else if (i.state === "retired") counts.retired++;
       }
       onCountChange?.(counts);
     } catch (e) {
@@ -175,6 +183,7 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
       inconclusive: 0,
       pending: 0,
       claimed: 0,
+      retired: 0,
     };
     for (const i of items) {
       if (i.state === "validated") c.validated++;
@@ -183,6 +192,7 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
       else if (i.state === "pending") c.pending++;
       else if (i.state === "self_reported") c.self_reported++;
       else if (i.state === "claimed") c.claimed++;
+      else if (i.state === "retired") c.retired++;
     }
     return c;
   }, [items]);
@@ -395,6 +405,7 @@ export function ValidationQueue({ onCountChange }: { onCountChange?: (counts: Vq
             <option value="self_reported">⚠ Self-reported ({counts.self_reported})</option>
             <option value="pending">Pending ({counts.pending})</option>
             <option value="claimed">Claimed ({counts.claimed})</option>
+            <option value="retired">⛔ Retired ({counts.retired})</option>
           </select>
         </label>
         <label>
