@@ -29,6 +29,7 @@ opencode-pl = "covasant_partyline.harness_runner:launch_opencode"
 pplx-pl = "covasant_partyline.harness_runner:launch_pplx"
 pwm-pl = "covasant_partyline.harness_runner:launch_pwm"
 copilot-pl = "covasant_partyline.harness_runner:launch_copilot"
+qoder-pl = "covasant_partyline.harness_runner:launch_qoder"
 omni-pl = "covasant_partyline.omni_runner:launch"
 partyline-teams = "covasant_partyline.teams_mirror:main"
 

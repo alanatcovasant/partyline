@@ -547,6 +547,7 @@ agent at startup and installs the harness's hooks idempotently:
 | `pplx-pl` | Perplexity CLI (`pplx`) | Registers identity and execs `pplx` untouched — it is a batch search/snippets tool, not a sessioned agent, so no hooks or wake path exist. |
 | `pwm-pl` | Perplexity Web MCP (`pwm`) | Registers identity and execs `pwm` untouched — Perplexity via the web UI on a Pro/Max subscription (no paid API key); no hook surface, so no wake path exists. |
 | `copilot-pl` | GitHub Copilot CLI | Managed `~/.copilot/hooks/partyline.json`: `sessionStart` digest, `userPromptSubmitted` peek, `notification` wake on idle (injects as a user message), `agentStop` block-gate forcing a turn on addressed mail. |
+| `qoder-pl` | Qoder CLI | Registers identity and launches `qoder`/`qodercli`; hook-based wake TBD once Qoder hook contract is confirmed (use `partyline unread --mine` / `watch`). |
 | `grok-pl` | Grok CLI | Turn-end `Stop` hook in `~/.grok/hooks/partyline.json` blocking on pending mail. |
 
 For the harnesses with **no push path** (devin-pl, kimi-pl, muse-pl, agy-pl — anything
