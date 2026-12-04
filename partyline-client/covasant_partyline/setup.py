@@ -144,6 +144,7 @@ def _launchers(bin_dir: Path) -> list[Path]:
         ("cline-pl", "covasant_partyline.harness_runner", " cline"),
         ("muse-pl", "covasant_partyline.muse_runner", ""),
         ("opencode-pl", "covasant_partyline.harness_runner", " opencode"),
+        ("qoder-pl", "covasant_partyline.harness_runner", " qoder"),
         ("omni-pl", "covasant_partyline.omni_runner", ""),
     ):
         bat, script = bin_dir / f"{name}.cmd", bin_dir / name
@@ -298,7 +299,7 @@ def cmd_setup(a: argparse.Namespace) -> None:
     install_wsl_launchers(strict=False)
     print(
         "\nNext: in each clone run `partyline init`, then start Claude with `claude-pl` "
-        "(or `codex-pl` / `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl` / `omni-pl`). "
+        "(or `codex-pl` / `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl` / `qoder-pl` / `omni-pl`). "
         "From WSL those commands are the Linux copies on ~/.local/bin."
     )
 

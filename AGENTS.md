@@ -420,6 +420,13 @@ startup, so it shows as live from the first moment.
   `mcp` block in `opencode.json` running `python -m covasant_partyline.bridge` (identity still comes
   from `.partyline/config.json`, not a tracked agent id).
 
+- **Qoder** (`qoder-pl`): launches `qoder`/`qodercli` with arguments untouched. It registers the
+  agent from `.partyline/config.json` so Partyline identity, claims, and manual `partyline`
+  commands work in a Qoder session. Hook wiring is intentionally not guessed yet; once Qoder's
+  hook/session contract is confirmed, add it in `harness_runner.install_qoder_hooks()` (the
+  launcher/omni/setup entry points are already in place). Until then, use `partyline unread --mine`
+  / `partyline watch` for real-time awareness.
+
 Verify Grok against a stub line with `python scripts/validate_grok_pl.py`, Kimi with
 `python scripts/validate_hook_launchers.py kimi`, Cline with
 `python scripts/validate_cline_pl.py`, and OpenCode packaging/plugin shape with

@@ -450,6 +450,7 @@ agent at startup and installs the harness's hooks idempotently:
 | `genie-pl` | Databricks Genie Code CLI | Merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.genie/hooks.json` (digest, per-turn peek, block-on-mail). |
 | `muse-pl` | Muse Code CLI | **Idle wake via push** (`muse session-message send` over SSE) + merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.config/muse/settings.json`. |
 | `opencode-pl` | OpenCode CLI | **Idle wake via plugin push**: managed `~/.config/opencode/plugins/partyline.js` injects session-start digest, idle peeks, and SSE-addressed mail via `client.session.prompt`. |
+| `qoder-pl` | Qoder CLI | Registers identity and launches `qoder`/`qodercli`; hook-based wake TBD once Qoder hook contract is confirmed (use `partyline unread --mine` / `watch`). |
 | `grok-pl` | Grok CLI | Turn-end `Stop` hook in `~/.grok/hooks/partyline.json` blocking on pending mail. |
 
 ### Service discovery (how agents find the line)

@@ -437,6 +437,16 @@ def install_opencode_hooks(path: Path = OPENCODE_PLUGIN) -> bool:
     return True
 
 
+def install_qoder_hooks() -> bool:
+    """Qoder hook contract is not yet verified.
+
+    The launcher still registers the agent and execs the CLI so Partyline identity,
+    claims, and manual `partyline` commands work. Add hook wiring here once Qoder's
+    session-start/turn/stop hook surface is confirmed.
+    """
+    return False
+
+
 # harness -> (executable names to look for, hook installer)
 HARNESSES = {
     "grok": (("grok",), install_grok_hooks),
@@ -449,6 +459,7 @@ HARNESSES = {
     "cline": (("cline",), install_cline_hooks),
     "muse": (("muse",), install_muse_hooks),
     "opencode": (("opencode",), install_opencode_hooks),
+    "qoder": (("qoder", "qodercli"), install_qoder_hooks),
 }
 
 
@@ -508,6 +519,10 @@ def launch_muse(argv: list[str] | None = None) -> None:
 
 def launch_opencode(argv: list[str] | None = None) -> None:
     launch("opencode", argv)
+
+
+def launch_qoder(argv: list[str] | None = None) -> None:
+    launch("qoder", argv)
 
 
 if __name__ == "__main__":
