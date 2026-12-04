@@ -80,6 +80,8 @@ export function SprintLedger() {
   const [showReconcile, setShowReconcile] = useState(false);
   const [reconcileData, setReconcileData] = useState<any>(null);
   const [reconcileLoading, setReconcileLoading] = useState(false);
+  const [refreshMsg, setRefreshMsg] = useState("");
+  const [refreshing, setRefreshing] = useState(false);
 
   // Pagination
   const [page, setPage] = useState(0);
@@ -141,6 +143,34 @@ export function SprintLedger() {
     }
   };
 
+  const handleQueueRefresh = async () => {
+    setRefreshing(true);
+    setRefreshMsg("");
+    try {
+      const targets = filteredItems.filter((it) => it.stage !== "2").slice(0, 200);
+      if (targets.length === 0) {
+        setRefreshMsg("No open items to refresh.");
+        return;
+      }
+      let queued = 0;
+      for (const it of targets) {
+        const res = await fetch(`/api/sprint/${sprintNumber}/refresh-queue`, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ repo: it.repo, issue_number: it.issue_number, reason: "ui-refresh", source: "ui" }),
+        });
+        if (res.ok) queued += 1;
+      }
+      setRefreshMsg(`Queued ${queued}/${targets.length} items for GitHub refresh. Run \`partyline sprint refresh --sprint ${sprintNumber}\` (or wait for the scheduled sync) to apply.`);
+      // Re-fetch so any server-side updates show immediately.
+      await fetchData(sprintNumber);
+    } catch (e) {
+      setRefreshMsg(`Refresh queue failed: ${String(e)}`);
+    } finally {
+      setRefreshing(false);
+    }
+  };
+
   const filteredItems = useMemo(() => {
     return items.filter((it) => {
       if (stageFilter && it.stage !== stageFilter) return false;
@@ -192,6 +222,15 @@ export function SprintLedger() {
             <button
               type="button"
               className="btn-secondary"
+              onClick={() => handleQueueRefresh()}
+              disabled={refreshing || loading}
+              title="Queue visible open items for GitHub sync, then re-fetch"
+            >
+              {refreshing ? "Queueing…" : "⇅ Refresh from GitHub"}
+            </button>
+            <button
+              type="button"
+              className="btn-secondary"
               onClick={() => handleRunReconcile()}
               title="Audit consistency between GitHub, build stamps, and Lakebase"
             >
@@ -216,6 +255,11 @@ export function SprintLedger() {
             </button>
           </div>
         </div>
+        {refreshMsg && (
+          <div className="muted" style={{ margin: "0.5rem 0 0", whiteSpace: "pre-wrap" }}>
+            {refreshMsg}
+          </div>
+        )}
 
         {/* Sprint Completion Progress Meter */}
         <div className="sprint-progress-section">

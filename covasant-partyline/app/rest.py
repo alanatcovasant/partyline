@@ -35,6 +35,7 @@ from .targets import infer_resource_type
 from .notify import hub
 from . import events, handoff, progress, sprint, standup, vq, workq
 from uuid import UUID
+from pydantic import BaseModel, Field
 
 router = APIRouter(prefix="/api", tags=["partyline"])
 log = logging.getLogger("partyline.rest")
@@ -257,6 +258,43 @@ async def sprint_render(sprint_number: int, repo: str = "covasant/Aura") -> Resp
 @router.post("/sprint/{sprint_number}/reconcile")
 async def sprint_reconcile(sprint_number: int) -> dict:
     return await run_in_threadpool(sprint.reconcile, sprint_number)
+
+
+@router.get("/sprint/{sprint_number}/refresh-queue")
+async def sprint_refresh_queue(
+    sprint_number: int,
+    state: str | None = None,
+    limit: int = Query(200, ge=1, le=1000),
+) -> list[dict]:
+    return await run_in_threadpool(sprint.list_refresh_queue, sprint_number, state, limit)
+
+
+class RefreshEnqueueBody(BaseModel):
+    repo: str = Field(min_length=1, max_length=200)
+    issue_number: int = Field(ge=1)
+    reason: str = Field("manual", max_length=200)
+    source: str = Field("ui", max_length=100)
+    requested_by: str | None = Field(None, max_length=200)
+
+
+@router.post("/sprint/{sprint_number}/refresh-queue")
+async def sprint_refresh_enqueue(sprint_number: int, body: RefreshEnqueueBody) -> dict:
+    rows = await run_in_threadpool(
+        sprint.enqueue_refresh_refs,
+        [(body.repo, body.issue_number)],
+        reason=body.reason,
+        source=body.source,
+        requested_by=body.requested_by,
+    )
+    return {"queued": len(rows), "items": rows}
+
+
+@router.post("/sprint/{sprint_number}/github-sync")
+async def sprint_github_sync(sprint_number: int, body: sprint.GithubSyncBatch) -> dict:
+    try:
+        return await run_in_threadpool(sprint.github_sync, sprint_number, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
 
 
 @router.get("/health")

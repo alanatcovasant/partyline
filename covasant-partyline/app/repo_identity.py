@@ -37,6 +37,11 @@ _ORIGIN_RANK = {
 }
 
 
+def stage_rank(stage: str) -> int:
+    """Workflow rank for a sprint stage (higher = further along). Unknown == 1d."""
+    return _STAGE_RANK.get(stage, _STAGE_RANK["1d"])
+
+
 def canonical_repo(repo: str) -> str:
     """Return the canonical storage spelling for a GitHub repo.
 

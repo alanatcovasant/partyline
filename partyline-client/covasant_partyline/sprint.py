@@ -249,6 +249,72 @@ def command(args: argparse.Namespace) -> None:
         print(json.dumps(res, indent=2))
         return
 
+    if args.action == "refresh":
+        import subprocess as _sp
+        sprint_num = args.sprint
+        if not sprint_num:
+            current = cli._request("GET", base_url, "/api/sprint/current")
+            sprint_num = current["sprint_number"]
+        if getattr(args, "issue", None):
+            refs = [(args.repo or "covasant/Aura", int(args.issue))]
+        else:
+            queue = cli._request("GET", base_url, f"/api/sprint/{sprint_num}/refresh-queue?state=pending&limit={int(args.limit)}")
+            refs = []
+            seen = set()
+            for row in queue:
+                k = (row["repo"], int(row["issue_number"]))
+                if k not in seen:
+                    seen.add(k); refs.append(k)
+        if not refs:
+            print("No pending sprint refresh items.")
+            return
+        snapshots = []
+        errors = []
+        for repo, number in refs:
+            try:
+                r = _sp.run(["gh", "issue", "view", str(number), "--repo", repo,
+                             "--json", "number,title,state,assignees,labels,url,closedAt"],
+                            capture_output=True, text=True, timeout=30)
+                if r.returncode != 0:
+                    errors.append(f"{repo}#{number}: {(r.stderr or r.stdout).strip()}")
+                    continue
+                data = json.loads(r.stdout)
+                assignees = [a.get("login") for a in (data.get("assignees") or []) if a.get("login")]
+                labels = [l.get("name") for l in (data.get("labels") or []) if l.get("name")]
+                merged_prs = []
+                try:
+                    prr = _sp.run(["gh", "pr", "list", "--repo", repo, "--state", "merged",
+                                   "--search", f"#{number} in:body", "--json", "number", "--limit", "20"],
+                                  capture_output=True, text=True, timeout=30)
+                    if prr.returncode == 0:
+                        merged_prs = [p.get("number") for p in json.loads(prr.stdout or "[]") if p.get("number")]
+                except Exception:
+                    pass
+                snapshots.append({
+                    "repo": repo,
+                    "issue_number": number,
+                    "title": data.get("title"),
+                    "state": (data.get("state") or "").lower(),
+                    "assignees": assignees,
+                    "labels": labels,
+                    "html_url": data.get("url"),
+                    "closed_at": data.get("closedAt"),
+                    "merged_prs": merged_prs,
+                })
+            except Exception as e:
+                errors.append(f"{repo}#{number}: {e}")
+        if snapshots:
+            actor = None
+            try:
+                actor = cli._resolve_agent_id(None)
+            except Exception:
+                actor = None
+            res = cli._request("POST", base_url, f"/api/sprint/{sprint_num}/github-sync", {"items": snapshots, "source": "cli-refresh", "actor": actor})
+            print(json.dumps({"synced": res, "errors": errors}, indent=2))
+        else:
+            print(json.dumps({"synced": None, "errors": errors}, indent=2))
+        return
+
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("sprint", help="Sprint operational tracking (events, items, rollups, markdown)")
@@ -310,5 +376,12 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     # reconcile
     s_rec = sp.add_parser("reconcile", help="Audit sprint state against events and build stamps")
     s_rec.add_argument("--sprint", type=int, help="Sprint number (default: active sprint)")
+
+    # refresh (GitHub -> sprint_items via queue/snapshots)
+    s_ref = sp.add_parser("refresh", help="Sync queued (or specified) sprint issues from GitHub")
+    s_ref.add_argument("--sprint", type=int, help="Sprint number (default: active sprint)")
+    s_ref.add_argument("--repo", default="covasant/Aura", help="Repo for --issue (default: covasant/Aura)")
+    s_ref.add_argument("--issue", type=int, help="Refresh a single issue instead of the pending queue")
+    s_ref.add_argument("--limit", type=int, default=200, help="Max queued items to drain (default: 200)")
 
     p.set_defaults(func=command)
