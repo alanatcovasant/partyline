@@ -100,11 +100,12 @@ ATTACH: dict[str, Attach] = {
     "grok": Attach("OMNIGENT_GROK_PATH", "grok-pl", "grok", False, True),
     "cmdc": Attach("OMNIGENT_COMMANDCODE_PATH", "cmdc-pl", "cmdc", False, True, "commandcode-native-ui"),
     "opencode": Attach("OMNIGENT_OPENCODE_PATH", "opencode-pl", "opencode", False, True),
+    "qoder": Attach("OMNIGENT_QODER_PATH", "qoder-pl", "qoder", False, True),
     # No cline-pl and no global hook file: the watcher delivers mail.
     "cline": Attach(None, None, None, True, False),
 }
 # Other spellings Omnigent accepts for a harness in ATTACH. Lookup only.
-SYNONYMS = {"cmd": "cmdc", "commandcode": "cmdc", "antigravity": "agy"}
+SYNONYMS = {"cmd": "cmdc", "commandcode": "cmdc", "antigravity": "agy", "qodercli": "qoder"}
 # Any harness Partyline has no launcher for: the session watcher delivers mail.
 WATCH_ONLY = Attach(None, None, None, True, False)
 
