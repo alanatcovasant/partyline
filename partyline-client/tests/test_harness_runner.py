@@ -54,7 +54,7 @@ def test_agy_install_survives_a_corrupt_file(tmp_path):
     assert "partyline" in json.loads(path.read_text())
 
 
-@pytest.mark.parametrize("harness,flag", [("grok", "--always-approve"), ("cmdc", "--yolo"), ("cursor", "--yolo"), ("devin", "--permission-mode"), ("muse", "--yolo")])
+@pytest.mark.parametrize("harness,flag", [("grok", "--always-approve"), ("cmdc", "--yolo"), ("cursor", "--yolo"), ("devin", "--permission-mode"), ("muse", "--yolo"), ("opencode", "--print-logs")])
 def test_launch_installs_then_runs_the_cli_with_args_untouched(monkeypatch, harness, flag):
     calls = []
     monkeypatch.setattr(hr.shutil, "which", lambda n: f"/bin/{n}")
@@ -481,3 +481,43 @@ def test_muse_hook_ignores_other_events_and_invalid_json(monkeypatch):
     for raw in (json.dumps({"hook_event_name": "PreToolUse"}), "not json", "[]"):
         monkeypatch.setattr(muse_hook.sys, "stdin", io.StringIO(raw))
         muse_hook.main()
+
+
+def test_opencode_install_writes_managed_plugin_and_is_idempotent(tmp_path, monkeypatch):
+    path = tmp_path / "plugins" / "partyline.js"
+    monkeypatch.setattr(hr, "_find_interpreter", lambda: "/venv/bin/python")
+    assert hr.install_opencode_hooks(path) is True
+    text = path.read_text(encoding="utf-8")
+    assert 'const PYTHON = "/venv/bin/python";' in text
+    assert "export const PartylinePlugin" in text
+    assert 'id: "partyline"' in text
+    assert "server: PartylinePlugin" in text
+    assert "session.idle" in text
+    assert '["-m", "covasant_partyline.opencode_hook", "watch"]' in text
+    assert hr.install_opencode_hooks(path) is False
+
+
+def test_opencode_install_preserves_user_plugins_and_updates_only_partyline(tmp_path, monkeypatch):
+    plugins = tmp_path / "plugins"
+    plugins.mkdir()
+    user_plugin = plugins / "mine.js"
+    user_plugin.write_text("export const Mine = async () => ({});\n")
+    partyline = plugins / "partyline.js"
+    partyline.write_text("// old managed plugin\n")
+    monkeypatch.setattr(hr, "_find_interpreter", lambda: "/py")
+    assert hr.install_opencode_hooks(partyline) is True
+    assert user_plugin.read_text() == "export const Mine = async () => ({});\n"
+    assert "covasant_partyline.opencode_hook" in partyline.read_text()
+
+
+def test_opencode_hook_mark_updates_seen_cache(tmp_path, monkeypatch):
+    from covasant_partyline import cli, opencode_hook
+
+    monkeypatch.setattr(check_unread, "SEEN_DIR", tmp_path)
+    monkeypatch.setattr(cli, "_load_config", lambda: {"agentId": "me_1"})
+    monkeypatch.setattr(cli, "resolve_agent_id", lambda *a, **k: "me_1")
+    opencode_hook._mark(["5", "bad", "7"])
+    assert check_unread._unseen("me_1", [{"id": 5}, {"id": 6}, {"id": 7}, {"id": "bad-msg"}]) == [
+        {"id": 6},
+        {"id": "bad-msg"},
+    ]
