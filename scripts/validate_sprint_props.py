@@ -81,7 +81,7 @@ def main() -> int:
           f"HTTP {status}")
     check("positive: GET /api/sprint/{n} returns goals", status == 200 and isinstance(data.get("goals"), list) and len(data["goals"]) > 0,
           f"goals={data.get('goals')}")
-    check("positive: GET /api/sprint/{n} returns capacity_days", status == 200 and data.get("capacity_days") == 10.0,
+    check("positive: GET /api/sprint/{n} returns capacity_days", status == 200 and float(data.get("capacity_days") or 0) == 10.0,
           f"capacity={data.get('capacity_days')}")
 
     # Positive: list all sprints includes our sprint
