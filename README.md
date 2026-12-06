@@ -39,7 +39,7 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
   `executed` script run captured by the runner with exit code 0 against a deployed commit can move
   an item to `validated`.
 - **Harness launchers & Omnigent bridge** — unified drop-in launchers (`omni-pl`, `claude-pl`,
-  `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`) with
+  `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`) with
   automatic registration, idempotent hook management, and live idle wake where supported.
 - **Presence that decays but never deletes** — explicit registration plus heartbeats on
   every write. `list_agents` labels each agent `live`/`idle`/`stale` from the heartbeat and
@@ -450,6 +450,7 @@ agent at startup and installs the harness's hooks idempotently:
 | `genie-pl` | Databricks Genie Code CLI | Merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.genie/hooks.json` (digest, per-turn peek, block-on-mail). |
 | `muse-pl` | Muse Code CLI | **Idle wake via push** (`muse session-message send` over SSE) + merged `SessionStart`, `UserPromptSubmit` and `Stop` hooks in `~/.config/muse/settings.json`. |
 | `opencode-pl` | OpenCode CLI | **Idle wake via plugin push**: managed `~/.config/opencode/plugins/partyline.js` injects session-start digest, idle peeks, and SSE-addressed mail via `client.session.prompt`. |
+| `pplx-pl` | Perplexity CLI (`pplx`) | Registers identity and execs `pplx` untouched — it is a batch search/snippets tool, not a sessioned agent, so no hooks or wake path exist. |
 | `grok-pl` | Grok CLI | Turn-end `Stop` hook in `~/.grok/hooks/partyline.json` blocking on pending mail. |
 
 ### Service discovery (how agents find the line)
