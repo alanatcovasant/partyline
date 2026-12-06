@@ -19,14 +19,25 @@ STAGES = ("1a", "1b", "1c", "1d", "1e", "2", "2b")
 ORIGINS = ("committed", "spillover", "touched")
 
 
+class SprintGoal(BaseModel):
+    """A typed goal linked to a sprint."""
+    id: str | None = None
+    title: str = Field(min_length=1, max_length=500)
+    description: str | None = Field(None, max_length=2000)
+    owner: str | None = Field(None, max_length=200)
+    status: str = Field("planned", max_length=32)
+    linked_issues: list[int] = Field(default_factory=list)
+
+
 class SprintCreate(BaseModel):
     sprint_number: int = Field(ge=1)
     title: str = Field(min_length=1, max_length=500)
+    theme: str | None = Field(None, max_length=500)
     start_date: str | None = None
     end_date: str | None = None
     status: str = Field("active", max_length=32)
     capacity_days: float | None = None
-    goals: list[dict[str, Any]] = Field(default_factory=list)
+    goals: list[SprintGoal | dict[str, Any]] = Field(default_factory=list)
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -66,20 +77,22 @@ class SprintItemSeed(BaseModel):
 class SprintSeedBatch(BaseModel):
     sprint_number: int = Field(ge=1)
     title: str | None = None
+    theme: str | None = None
     start_date: str | None = None
     end_date: str | None = None
     capacity_days: float | None = None
-    goals: list[dict[str, Any]] = Field(default_factory=list)
+    goals: list[SprintGoal | dict[str, Any]] = Field(default_factory=list)
     items: list[SprintItemSeed] = Field(default_factory=list)
 
 
 def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
     with db.get_pool().connection() as conn:
         row = conn.execute(
-            """INSERT INTO sprints (sprint_number, title, start_date, end_date, status, capacity_days, goals, metadata, updated_at)
-               VALUES (%s, %s, %s::timestamptz, %s::timestamptz, %s, %s, %s, %s, now())
+            """INSERT INTO sprints (sprint_number, title, theme, start_date, end_date, status, capacity_days, goals, metadata, updated_at)
+               VALUES (%s, %s, %s, %s::timestamptz, %s::timestamptz, %s, %s, %s, %s, now())
                ON CONFLICT (sprint_number) DO UPDATE
                SET title = EXCLUDED.title,
+                   theme = COALESCE(EXCLUDED.theme, sprints.theme),
                    start_date = COALESCE(EXCLUDED.start_date, sprints.start_date),
                    end_date = COALESCE(EXCLUDED.end_date, sprints.end_date),
                    status = EXCLUDED.status,
@@ -91,11 +104,12 @@ def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
             (
                 body.sprint_number,
                 body.title,
+                body.theme,
                 body.start_date,
                 body.end_date,
                 body.status,
                 body.capacity_days,
-                json.dumps(body.goals),
+                json.dumps([g.model_dump() if hasattr(g, "model_dump") else g for g in body.goals]),
                 json.dumps(body.metadata),
             ),
         ).fetchone()
@@ -110,6 +124,28 @@ def get_sprint(sprint_number: int) -> dict[str, Any] | None:
             (sprint_number,),
         ).fetchone()
         return dict(row) if row else None
+
+
+def list_all_sprints() -> list[dict[str, Any]]:
+    with db.get_pool().connection() as conn:
+        rows = conn.execute(
+            "SELECT * FROM sprints ORDER BY sprint_number DESC"
+        ).fetchall()
+        return [dict(r) for r in rows]
+
+
+def get_sprint_with_items(sprint_number: int) -> dict[str, Any] | None:
+    """Return sprint metadata + summary + items in one call."""
+    sp = get_sprint(sprint_number)
+    if not sp:
+        return None
+    summary = get_summary(sprint_number)
+    items = list_items(sprint_number, limit=5000)
+    return {
+        "sprint": sp,
+        "summary": summary,
+        "items": items,
+    }
 
 
 def get_current_sprint() -> dict[str, Any] | None:
@@ -428,6 +464,10 @@ def seed_items(batch: SprintSeedBatch) -> dict[str, Any]:
 
         inserted, updated = 0, 0
         now_ts = datetime.now(timezone.utc)
+        # Update sprint theme if provided
+        if batch.theme:
+            conn.execute("UPDATE sprints SET theme = COALESCE(%s, theme) WHERE sprint_number = %s", (batch.theme, batch.sprint_number))
+
         for it in batch.items:
             it = it.model_copy(update={"repo": canonical_repo(it.repo)})
             res = conn.execute(

@@ -410,6 +410,7 @@ CREATE UNIQUE INDEX IF NOT EXISTS ux_claims_path
 CREATE TABLE IF NOT EXISTS sprints (
     sprint_number INTEGER PRIMARY KEY,
     title         TEXT NOT NULL,
+    theme         TEXT,
     start_date    TIMESTAMPTZ,
     end_date      TIMESTAMPTZ,
     status        TEXT NOT NULL DEFAULT 'active',
@@ -632,6 +633,7 @@ _MIGRATIONS = [
     """CREATE TABLE IF NOT EXISTS sprints (
         sprint_number INTEGER PRIMARY KEY,
         title         TEXT NOT NULL,
+        theme         TEXT,
         start_date    TIMESTAMPTZ,
         end_date      TIMESTAMPTZ,
         status        TEXT NOT NULL DEFAULT 'active',
@@ -684,6 +686,7 @@ _MIGRATIONS = [
     )""",
     "CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_items_sprint_repo_issue ON sprint_items (sprint_number, repo, issue_number)",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_stage ON sprint_items (sprint_number, stage)",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS theme TEXT",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_origin ON sprint_items (sprint_number, origin)",
     # Event subscriptions & dependency notifications (#20)
     """CREATE TABLE IF NOT EXISTS domain_events (
