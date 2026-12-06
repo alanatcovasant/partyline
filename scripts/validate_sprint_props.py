@@ -67,7 +67,9 @@ def main() -> int:
         "sprint_number": sn,
         "title": "Validation Test Sprint",
         "theme": "Test Theme for Validation",
-        "status": "active",
+        # Must NOT be "active": get_current_sprint() picks the highest-numbered
+        # active sprint, so an active test sprint hijacks `sprint current`.
+        "status": "completed",
         "capacity_days": 10.0,
         "goals": [{"title": "Goal A", "description": "desc A", "owner": "test-agent", "linked_issues": [1, 2]}],
     }
@@ -101,8 +103,8 @@ def main() -> int:
     status, data = req("GET", "/api/sprint/999999", token)
     check("negative: missing sprint returns 404", status == 404, f"HTTP {status}")
 
-    # Cleanup: delete the test sprint (best-effort, ignore errors)
-    # No delete endpoint exists, so we leave it. It's a high-numbered test sprint.
+    # Cleanup: no delete endpoint exists, so the test sprint stays — it is
+    # created with status="completed" so it never shadows the real current sprint.
 
     print(f"\n{'PASS' if failed == 0 else 'FAIL'}  {('all checks passed' if failed == 0 else f'{failed} check(s) failed')}")
     return 0 if failed == 0 else 1
