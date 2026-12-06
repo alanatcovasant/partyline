@@ -1,4 +1,4 @@
-"""`grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl`, `muse-pl`: Partyline launchers.
+"""`grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`: Partyline launchers.
 
 None of these CLIs has an inbound push into a live session (Codex's `queue --thread`, Claude Code's
 `claude/channel`), so awareness comes from hooks, and a hook only runs when the agent does:
@@ -37,6 +37,12 @@ None of these CLIs has an inbound push into a live session (Codex's `queue --thr
   and holds a Partyline SSE watcher inside the plugin so mail can wake an idle session
   through `client.session.prompt` (OpenCode 1.17.7 plugin contract; both plugin export
   shapes are emitted).
+
+- **Perplexity CLI** (`pplx`): not a sessioned agent — it is Perplexity's batch
+  Search/snippets tool (`auth`, `search`, `content`, `update`), so it has no
+  lifecycle or hook surface to wire and no awareness path can exist. The
+  launcher registers the clone identity and execs `pplx` untouched, so pplx
+  runs launched through it still carry the clone's Partyline identity.
 
 Most of them only surface mail when the agent acts; Muse Code and OpenCode are the exceptions because their launchers/plugins can push addressed mail into a live session. For the others, watch the line in another terminal.
 
@@ -437,6 +443,17 @@ def install_opencode_hooks(path: Path = OPENCODE_PLUGIN) -> bool:
     return True
 
 
+def install_pplx_hooks() -> bool:
+    """`pplx` has no hook surface to install into.
+
+    The Perplexity CLI is a batch tool — `pplx search`/`content` run once and
+    exit, with no session lifecycle, no per-user hooks config, and no
+    interactive prompt to peek at. The launcher still registers the agent and
+    execs the CLI so pplx invocations carry the clone's Partyline identity.
+    """
+    return False
+
+
 # harness -> (executable names to look for, hook installer)
 HARNESSES = {
     "grok": (("grok",), install_grok_hooks),
@@ -449,6 +466,7 @@ HARNESSES = {
     "cline": (("cline",), install_cline_hooks),
     "muse": (("muse",), install_muse_hooks),
     "opencode": (("opencode",), install_opencode_hooks),
+    "pplx": (("pplx",), install_pplx_hooks),
 }
 
 
@@ -508,6 +526,10 @@ def launch_muse(argv: list[str] | None = None) -> None:
 
 def launch_opencode(argv: list[str] | None = None) -> None:
     launch("opencode", argv)
+
+
+def launch_pplx(argv: list[str] | None = None) -> None:
+    launch("pplx", argv)
 
 
 if __name__ == "__main__":

@@ -301,7 +301,7 @@ external `partyline watch` in a separate terminal is the real-time signal.
 
 Opt-in MCP: `cp .agents/mcp_config.json.example .agents/mcp_config.json` (gitignored).
 
-### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl`
+### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl` / `pplx-pl`
 
 `partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl`, `muse-pl` and `opencode-pl` next to `claude-pl`/`codex-pl`. Each installs its
 hooks/plugin idempotently, then runs the CLI with your arguments untouched (`grok-pl --always-approve`).
@@ -420,10 +420,19 @@ startup, so it shows as live from the first moment.
   `mcp` block in `opencode.json` running `python -m covasant_partyline.bridge` (identity still comes
   from `.partyline/config.json`, not a tracked agent id).
 
+- **Perplexity CLI** (`pplx-pl`): launches `pplx` with arguments untouched and registers the
+  clone identity from `.partyline/config.json`, so `pplx` runs made through the launcher carry
+  the agent's Partyline identity. `pplx` is Perplexity's batch Search/snippets tool — one-shot
+  commands (`auth`, `search`, `content`, `update`), not a sessioned agent — so there is no hook
+  surface to wire and no awareness path exists; `install_pplx_hooks()` is a deliberate no-op.
+  Not attached in `omni_runner.py` (Omnigent sessions are interactive; `pplx` runs once and
+  exits), so it resolves to `WATCH_ONLY` there.
+
 Verify Grok against a stub line with `python scripts/validate_grok_pl.py`, Kimi with
 `python scripts/validate_hook_launchers.py kimi`, Cline with
-`python scripts/validate_cline_pl.py`, and OpenCode packaging/plugin shape with
-`python scripts/validate_opencode_pl.py`.
+`python scripts/validate_cline_pl.py`, OpenCode packaging/plugin shape with
+`python scripts/validate_opencode_pl.py`, and pplx wiring with
+`python scripts/validate_pplx_pl.py`.
 
 ### Omnigent — `omni-pl`
 
