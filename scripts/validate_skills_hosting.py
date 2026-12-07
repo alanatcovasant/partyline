@@ -67,7 +67,7 @@ s, ct, body = call("/skills/BAD_NAME.md")
 check("NEGATIVE: malformed skill name is refused", s == 404, str(s))
 
 s, ct, body = call("/skills/..%2F..%2Fetc%2Fpasswd.md")
-check("NEGATIVE: path traversal is refused", s in (404, 422), str(s))
+check("NEGATIVE: path traversal is refused", s in (400, 404, 422), str(s))
 
 print("\n" + ("ALL CHECKS PASSED" if not failed else f"{failed} CHECK(S) FAILED"))
 sys.exit(1 if failed else 0)
