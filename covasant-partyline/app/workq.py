@@ -12,11 +12,14 @@ An explicit P label outranks a band derived from severity.
 """
 from __future__ import annotations
 
+import logging
 import os
 import re
 from datetime import datetime, timezone
 
 from pydantic import BaseModel, Field
+
+log = logging.getLogger(__name__)
 
 WORK_TTL_SECONDS = int(os.getenv("PARTYLINE_WORK_CLAIM_TTL", "14400"))  # 4h, renewed by re-pulling
 FIB = (1, 2, 3, 5, 8, 13)
@@ -88,6 +91,7 @@ class Next(BaseModel):
     agent_id: str = Field(min_length=1, max_length=200)
     queue: str | None = Field(None, max_length=200)  # a repo ("Aura" or "covasant/Aura"); default: the agent's own
     branch: str | None = Field(None, max_length=200)
+    sprint: int | None = Field(None, ge=0)  # only pull items enrolled on this sprint's board; 0 = current sprint
 
 
 class Release(BaseModel):
@@ -227,9 +231,65 @@ def _unit(members: list[dict], resumed: bool, conn) -> dict:
             "members": [{k: r[k] for k in ("source_ref", "title", "url", "band", "points", "state")} for r in rows]}
 
 
+def _journal_next(body: Next, result: str, sprint_no: int | None, unit: dict | None = None,
+                  detail: str | None = None) -> None:
+    """Every pull — hit or miss — lands in the domain event journal (`partyline events`, /api/events)."""
+    from . import events
+
+    attrs = {"agent_id": body.agent_id, "actor_agent_id": body.agent_id, "queue": body.queue,
+             "branch": body.branch, "sprint": sprint_no, "result": result}
+    if detail:
+        attrs["detail"] = detail
+    if unit:
+        attrs["members"] = [m["source_ref"] for m in unit["members"]]
+        attrs["band"] = unit.get("cluster_priority")
+        attrs["points"] = unit.get("cluster_points")
+        attrs["resumed"] = unit["resumed"]
+    events.emit_internal("work.next", source="partyline.workq",
+                         repo=unit["repo"] if unit else None,
+                         target=("issue:" + unit["source_ref"].lower()) if unit else None,
+                         attributes=attrs)
+
+
+def _record_sprint_claims(agent_id: str, sprint_no: int | None, unit: dict) -> None:
+    """Journal a fresh pull on the sprint ledger: a `claimed` event per member against `sprint_no` (or the
+    current sprint when the pull was not sprint-scoped), which also gives each member a board owner and
+    auto-enrolls unplanned work as `touched` — the design's mechanism for tracking unplanned pickups."""
+    from . import sprint as sprint_mod
+
+    if sprint_no is None:
+        cur = sprint_mod.get_current_sprint()
+        sprint_no = cur["sprint_number"] if cur else None
+    if sprint_no is None:
+        return
+    for m in unit["members"]:
+        repo, _, num = m["source_ref"].rpartition("#")
+        try:
+            sprint_mod.record_event(sprint_no, sprint_mod.SprintEventCreate(
+                issue_number=int(num), repo=repo, event_type="claimed", agent_id=agent_id,
+                payload={"title": m["title"], "points": m["points"], "band": m["band"], "via": "work next"}))
+        except Exception as exc:
+            log.warning("sprint claim event failed sprint=%s ref=%s: %s", sprint_no, m["source_ref"], exc)
+
+
 def next_item(body: Next) -> dict:
-    """Resume this seat's own claimed unit, else claim the best ready cluster in scope (all members, or none)."""
+    """Resume this seat's own claimed unit, else claim the best ready cluster in scope (all members, or none).
+    `sprint` restricts the pull to items enrolled on that sprint's board (`0` resolves the current sprint)."""
     from . import db
+    from . import sprint as sprint_mod
+
+    sprint_no = body.sprint
+    if sprint_no == 0:
+        cur = sprint_mod.get_current_sprint()
+        if not cur:
+            raise LookupError("no active sprint to scope the pull to")
+        sprint_no = cur["sprint_number"]
+    # Sprint scope is a join, not a second pass: only issues enrolled on that board are even candidates.
+    join_sql, join_args = "", []
+    if sprint_no is not None:
+        join_sql = (" JOIN sprint_items si ON si.sprint_number = %s AND lower(si.repo) = lower(w.repo)"
+                    " AND si.issue_number = w.number")
+        join_args = [sprint_no]
 
     with db.get_pool().connection() as conn:
         agent = _registered(conn, body.agent_id)
@@ -238,11 +298,13 @@ def next_item(body: Next) -> dict:
         if own:
             out = _unit(own, True, conn)
             conn.commit()
+            _journal_next(body, "resumed", sprint_no, out)
             return out
         scope_sql, scope_args = _scope_sql(body.queue, agent["repo"])
         ready = conn.execute(
-            _SELECT + " WHERE w.gh_state='open' AND c.agent_id IS NULL AND w.external_claim IS NULL AND w.excluded_by IS NULL"
-            " AND w.band IS NOT NULL AND w.points IS NOT NULL" + scope_sql, scope_args).fetchall()
+            _SELECT + join_sql +
+            " WHERE w.gh_state='open' AND c.agent_id IS NULL AND w.external_claim IS NULL AND w.excluded_by IS NULL"
+            " AND w.band IS NOT NULL AND w.points IS NOT NULL" + scope_sql, join_args + scope_args).fetchall()
         conn.commit()
     for unit in form_clusters(ready)[:25]:
         ok, _rows, _blocker = db.claim_targets(
@@ -251,8 +313,13 @@ def next_item(body: Next) -> dict:
             "exclusive", "work next", WORK_TTL_SECONDS)
         if ok:
             with db.get_pool().connection() as conn:
-                return _unit(unit, False, conn)
-    raise LookupError("nothing ready in this queue")
+                out = _unit(unit, False, conn)
+            _record_sprint_claims(body.agent_id, sprint_no, out)
+            _journal_next(body, "claimed", sprint_no, out)
+            return out
+    detail = "all ready units are held by others" if ready else "nothing ready in this queue"
+    _journal_next(body, "empty", sprint_no, None, detail)
+    raise LookupError(detail)
 
 
 def release(body: Release) -> dict:

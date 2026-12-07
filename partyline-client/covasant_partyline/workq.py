@@ -85,7 +85,8 @@ def command(args):
         return _out(res)
     if scope == "work" and act == "next":
         item = cli._request("POST", args.url, "/api/queue/next",
-                            {"agent_id": agent, "queue": args.queue, "branch": args.branch})
+                            {"agent_id": agent, "queue": args.queue, "branch": args.branch,
+                             "sprint": args.sprint})
         _out(item)
         if args.github or _gh_env():
             from . import cli as _cli, ghclaim
@@ -137,6 +138,8 @@ def add_parser(sub):
     wa = w.add_subparsers(dest="action", required=True)
     p = wa.add_parser("next", help="Claim the next ready issue in scope (or resume your own)")
     p.add_argument("--queue", help="A repo (Aura or covasant/Aura). Default: the repo you registered with")
+    p.add_argument("--sprint", nargs="?", const=0, type=int, metavar="N",
+                   help="Only pull items enrolled on sprint N's board; bare --sprint = the current sprint")
     p.add_argument("--branch")
     p.add_argument("--github", action="store_true", help="Also leave the claim comment and label in GitHub")
     p.add_argument("--agent-id")

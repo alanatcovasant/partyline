@@ -34,6 +34,8 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
   with label-based triage (priority bands `P0`..`P3`, Fibonacci story points `sp-1`..`sp-13`,
   severity `S1`..`S4`, and clusters). Enables atomic item/cluster pulls (`partyline work next`)
   with single-seat affinity, anti-starvation guards, and audit checks for unworked or stale items.
+  `work next --sprint` scopes a pull to a sprint's board; pulls are journaled as `work.next` domain
+  events and `claimed` sprint events (unplanned picks auto-enroll on the current sprint as `touched`).
 - **Evidence-bound validation queue** — target-bound queue for code-complete work awaiting
   verification on a deployed target (`partyline vq`). Enforces execution over assertions: only an
   `executed` script run captured by the runner with exit code 0 against a deployed commit can move
@@ -397,6 +399,11 @@ partyline queue audit --repo aura
 # Atomically pull the highest priority ready cluster in scope (capped at 13 points)
 # --github also marks the claim on GitHub (label + comment)
 partyline work next --queue aura --github
+
+# Scope the pull to the current sprint's board (or a specific sprint number);
+# every pull — hit or miss — is journaled as a `work.next` event (`partyline events`),
+# and the claim is recorded on the sprint ledger as `claimed`
+partyline work next --queue aura --sprint
 
 # Release work back to the queue
 partyline work release --issue covasant/aura#1373 --note "releasing due to blocker" --github
