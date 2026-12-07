@@ -1,6 +1,6 @@
 [project]
 name = "covasant-partyline"
-version = "0.1.31"
+version = "0.1.32"
 description = "Client for the Covasant Partyline coordination bus: local MCP bridge + CLI"
 requires-python = ">=3.10"
 license = "Apache-2.0"
@@ -28,6 +28,7 @@ muse-pl = "covasant_partyline.muse_runner:launch"
 opencode-pl = "covasant_partyline.harness_runner:launch_opencode"
 pplx-pl = "covasant_partyline.harness_runner:launch_pplx"
 pwm-pl = "covasant_partyline.harness_runner:launch_pwm"
+copilot-pl = "covasant_partyline.harness_runner:launch_copilot"
 omni-pl = "covasant_partyline.omni_runner:launch"
 partyline-teams = "covasant_partyline.teams_mirror:main"
 

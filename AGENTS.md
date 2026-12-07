@@ -301,7 +301,7 @@ external `partyline watch` in a separate terminal is the real-time signal.
 
 Opt-in MCP: `cp .agents/mcp_config.json.example .agents/mcp_config.json` (gitignored).
 
-### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl` / `pplx-pl` / `pwm-pl`
+### Hook launchers — `grok-pl` / `agy-pl` / `kimi-pl` / `cmdc-pl` / `cursor-agent-pl` / `devin-pl` / `genie-pl` / `cline-pl` / `muse-pl` / `opencode-pl` / `pplx-pl` / `pwm-pl` / `copilot-pl`
 
 `partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl`, `muse-pl` and `opencode-pl` next to `claude-pl`/`codex-pl`. Each installs its
 hooks/plugin idempotently, then runs the CLI with your arguments untouched (`grok-pl --always-approve`).
@@ -435,11 +435,22 @@ startup, so it shows as live from the first moment.
   interactive/long-lived but pwm exposes no hook surface, so `install_pwm_hooks()` is a
   deliberate no-op and there is no awareness path; it stays `WATCH_ONLY` in `omni_runner.py`.
 
+- **GitHub Copilot CLI** (`copilot-pl`): installs four events into the namespaced
+  `~/.copilot/hooks/partyline.json` (`$COPILOT_HOME/hooks/` when set): `sessionStart`
+  injects the traffic digest, `userPromptSubmitted` peeks unread per turn, `notification`
+  peeks on idle/completion — its context lands as a user message and can start agent
+  processing while the session is idle — and `agentStop` blocks the turn end with the
+  mail as `reason`, forcing another turn (Copilot caps at 8 consecutive blocks;
+  `stop_hook_active` plus `_unseen` dedup keep it bounded). Copilot has no
+  `partyline-channel`-style push into an idle session; the CLI watcher in a second
+  terminal is still the true real-time signal. Attachable by `omni-pl`.
+
 Verify Grok against a stub line with `python scripts/validate_grok_pl.py`, Kimi with
 `python scripts/validate_hook_launchers.py kimi`, Cline with
 `python scripts/validate_cline_pl.py`, OpenCode packaging/plugin shape with
-`python scripts/validate_opencode_pl.py`, and the pplx/pwm wiring with
-`python scripts/validate_pplx_pl.py` / `python scripts/validate_pwm_pl.py`.
+`python scripts/validate_opencode_pl.py`, the pplx/pwm wiring with
+`python scripts/validate_pplx_pl.py` / `python scripts/validate_pwm_pl.py`, and the
+Copilot wiring with `python scripts/validate_copilot_pl.py`.
 
 ### Omnigent — `omni-pl`
 

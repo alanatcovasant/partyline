@@ -166,7 +166,9 @@ def _get(url: str, token: str | None) -> object:
 
 def _emit(context: str) -> None:
     fmt = os.getenv("PARTYLINE_HOOK_FORMAT") or ""
-    if fmt == "cmdc":
+    # Command Code and GitHub Copilot CLI read context from a flat top-level additionalContext —
+    # Copilot's hooks do not honor VS Code's hookSpecificOutput wrapper.
+    if fmt in ("cmdc", "copilot"):
         print(json.dumps({"additionalContext": context}))
         return
     # Cline hooks read a JSON envelope on stdout: {"cancel": false, "contextModification": "..."}.
