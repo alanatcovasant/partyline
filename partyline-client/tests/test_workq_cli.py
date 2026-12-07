@@ -58,6 +58,30 @@ def test_sync_posts_what_gh_returned_and_partial_never_claims_completeness(monke
     assert sent[-1][2]["complete"] is False      # NEGATIVE: --partial overrides completeness
 
 
+def test_work_next_scopes_to_the_current_sprint_by_default(monkeypatch):
+    sent = []
+    monkeypatch.setattr(cli, "_request",
+                        lambda m, u, path, body=None: sent.append(body) or {"source_ref": "o/r#7"})
+    monkeypatch.delenv("PARTYLINE_GH_CLAIM", raising=False)
+    p = cli.build_parser()
+    a = p.parse_args(["work", "next", "--agent-id", "alan_x_1"])
+    a.func(a)
+    assert sent[-1]["sprint"] == 0                    # bare `work next` = the current sprint (0 resolves it)
+    a = p.parse_args(["work", "next", "--agent-id", "alan_x_1", "--sprint"])
+    a.func(a)
+    assert sent[-1]["sprint"] == 0
+    a = p.parse_args(["work", "next", "--agent-id", "alan_x_1", "--sprint", "19"])
+    a.func(a)
+    assert sent[-1]["sprint"] == 19
+    a = p.parse_args(["work", "next", "--agent-id", "alan_x_1", "--all"])
+    a.func(a)
+    assert sent[-1]["sprint"] is None                 # NEGATIVE: --all opts out of sprint scoping
+    import pytest
+
+    with pytest.raises(SystemExit):                   # NEGATIVE: scope flags are mutually exclusive
+        p.parse_args(["work", "next", "--all", "--sprint", "3"])
+
+
 def test_work_next_projects_to_github_only_when_asked(monkeypatch, tmp_path):
     seen = []
     monkeypatch.setattr(cli, "_request", lambda m, u, path, body=None: {"source_ref": "o/r#7", "state": "claimed"})

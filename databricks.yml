@@ -20,7 +20,7 @@ sync:
   include:
     - "covasant-partyline/client/dist/**"
     - "covasant-partyline/app/__version__.py"
-    - "covasant-partyline/app/using-partyline.md"
+    - "covasant-partyline/app/skills/**"
 
 artifacts:
   python_artifact:

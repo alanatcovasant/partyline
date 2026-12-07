@@ -282,7 +282,7 @@ def next_item(body: Next) -> dict:
     if sprint_no == 0:
         cur = sprint_mod.get_current_sprint()
         if not cur:
-            raise LookupError("no active sprint to scope the pull to")
+            raise LookupError("no active sprint to scope the pull to; pull unscoped instead (work next --all)")
         sprint_no = cur["sprint_number"]
     # Sprint scope is a join, not a second pass: only issues enrolled on that board are even candidates.
     join_sql, join_args = "", []

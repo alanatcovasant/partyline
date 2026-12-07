@@ -91,14 +91,18 @@ basename "$CLIENT_WHL" > covasant-partyline/client/dist/partyline-client-latest.
 cp install.sh install.ps1 covasant-partyline/client/dist/
 echo "    hosted client wheel $(basename "$CLIENT_WHL") + install.sh/install.ps1"
 
-echo "==> 2.8/4 Publishing using-partyline skill for agents to fetch"
-# Snapshot the canonical skill markdown (single source of truth: the plugin skill file)
-# next to the app package, where the /skills/using-partyline.md route reads it. It is
-# gitignored and force-synced via databricks.yml sync.include as a single explicit file —
-# the same proven pattern as __version__.py. (Do NOT drop it under client/dist: dist is
-# gitignored, and bundle sync won't discover a brand-new subdirectory created under it.)
-cp partyline-plugin/skills/using-partyline/SKILL.md covasant-partyline/app/using-partyline.md
-echo "    hosted skill -> /skills/using-partyline.md"
+echo "==> 2.8/4 Publishing partyline skills for agents to fetch"
+# Snapshot every plugin skill's canonical markdown into app/skills/<name>.md, where the
+# /skills/<name>.md route reads it. The dir is gitignored and force-synced via
+# databricks.yml sync.include (the same proven pattern as __version__.py — do NOT drop
+# it under client/dist: bundle sync won't discover a brand-new subdirectory created there).
+mkdir -p covasant-partyline/app/skills
+for skill_dir in partyline-plugin/skills/*/; do
+  name="$(basename "$skill_dir")"
+  [ -f "$skill_dir/SKILL.md" ] || continue
+  cp "$skill_dir/SKILL.md" "covasant-partyline/app/skills/${name}.md"
+  echo "    hosted skill -> /skills/${name}.md"
+done
 
 echo "==> 3/6 Provisioning example-job service principal (before bundle deploy)"
 # Order matters: the job's prod run_as binds to this SP (databricks.yml override), so the SP

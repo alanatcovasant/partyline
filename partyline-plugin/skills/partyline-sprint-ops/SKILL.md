@@ -1,0 +1,97 @@
+---
+name: partyline-sprint-ops
+description: Use when working a Partyline-tracked sprint — pulling work off the sprint board with `work next`, enrolling issues at sprint commit, recording lifecycle events on the sprint ledger, reading sprint progress rollups, or closing/reconciling a sprint. Covers the enrolled-items-only model: only issues on the sprint board are pullable and only they count toward sprint progress.
+---
+
+# Partyline Sprint Ops
+
+How work flows through a Partyline sprint: **enrolled items are both the pull set and
+the denominator.** An issue on the sprint board (`sprint_items`) can be handed to an
+agent by `work next` and is counted by `sprint summary`/`render`. An issue that is not
+enrolled is invisible to both — no agent can pull it sprint-scoped, and no report sees it.
+
+Requires the Partyline client (`using-partyline` skill for registration, claims, posting).
+
+## The loop, end to end
+
+1. **Sprint commit (planning):** enroll the committed set on the board — this is what
+   makes the denominator honest. Bulk: `partyline sprint seed <N> <file>` (parses
+   `SPRINT_NN_TRACKING.md` or a JSON batch; `--repo` sets the default repo). Single item:
+   `partyline sprint record-event --sprint <N> --issue <num> --repo owner/repo --type planned
+   --payload '{"origin":"committed"}'`. Any event materializes the board row; the `origin`
+   tag decides whether it counts as plan (`committed`), carry-over (`spillover`), or
+   discovered work (`touched` — the default).
+2. **Pulling work:** `partyline work next` claims the best ready item **on the current
+   sprint's board**, atomically (priority band P0 first → fewest points → oldest; whole
+   clusters together). `--sprint N` scopes to a specific sprint; `--all` opts out of
+   sprint scoping and pulls the best ready item anywhere in the queue. Re-pulling resumes
+   your held item instead of double-claiming. `--github` also leaves the claim comment
+   and label on the issue.
+3. **Working the item:** record milestones as they happen —
+   `partyline sprint record-event --issue <num> --repo owner/repo --type <event>` with
+   `branch_created`, `pr_opened --pr <n>`, `pr_merged --pr <n> --sha <sha>`,
+   `deployed --target <env> --build <stamp>`, `validation_started`,
+   `validation_passed --result PASS --evidence-url <url>`, `validation_failed`,
+   `blocked`/`unblocked`, `closed`, `handoff`. These advance the item's stage
+   (`1a`→`1e` open stages, `2` validated close, `2b` closed without deployed PASS) and
+   set owner/build/evidence on the board row.
+4. **Giving work back:** `partyline work release --issue owner/repo#<num>` returns it to
+   the queue (`--note` why). `--github` removes the claim marks too.
+5. **Sprint close:** `partyline sprint reconcile --sprint <N>` audits ledger state against
+   deploy stamps and evidence comments. `partyline sprint render <N> -o <path>` regenerates
+   the tracking markdown — never hand-edit it on feature branches.
+
+## What makes an item pullable
+
+A sprint-scoped pull hands out an item only when **all** of these hold:
+
+- **Enrolled** on that sprint's board (`sprint_items` row exists — see step 1).
+- **In the work-queue mirror** — someone ran `partyline queue sync --repo owner/repo`
+  recently enough that the item's GitHub labels/state are mirrored.
+- **Triaged** — a priority band (`P0`–`P3` label, or `severity:S1`–`S4`) *and* an effort
+  label (`sp-N` or `effort:N`, Fibonacci). Untriaged issues sit in `queue audit` intake.
+- **Not excluded** — labels like `epic`, `spike`, `question`, `blocked`, `in-progress`,
+  `deployed`, `on-hold` put an issue in `excluded` state (visible in audit, never pulled).
+- **Open and unclaimed** — closed upstream or held by another seat/foreign claim → skipped.
+
+If `work next` returns 404 "nothing ready", check `partyline queue audit --repo <r>` for
+untriaged/excluded/missing items before concluding the sprint is done.
+
+## Reporting — read the origins, not just the total
+
+`partyline sprint summary --sprint <N>` and `sprint items` roll up **enrolled items only**,
+bucketed by stage and by origin:
+
+- `committed` — the plan; % closed here answers "did we deliver the sprint".
+- `spillover` — carried in from a previous sprint.
+- `touched` — unplanned work auto-enrolled on first event (a `record-event` or an
+  unscoped `work next` pull). Reported separately as absorbed discovery work.
+
+Quote committed closure for plan delivery; a total including `touched` understates it.
+
+## Journaling — every exchange is visible
+
+- Every pull — claimed, resumed, **or empty** — emits a `work.next` domain event
+  (`partyline events --event-type work.next`) with agent, queue, sprint, result.
+- A fresh claim also writes a `claimed` sprint event per member on the ledger, so the
+  board shows who holds what. Pulls scoped to another sprint journal there; unscoped
+  (`--all`) pulls record against the current sprint.
+
+## Quick prompt for a sprint agent
+
+> Pull work from Partyline, don't pick your own:
+> `partyline work next` claims the highest-impact ready item on the current sprint board.
+> Record milestones with `partyline sprint record-event --issue <num> --repo o/r --type
+> branch_created|pr_opened|pr_merged|deployed|validation_passed|closed`.
+> Stuck? `partyline work release --issue o/r#<num>` gives it back.
+> 404 means nothing ready *on the board* — check `queue audit`, not the issue list.
+
+## Gotchas
+
+- **`sprint current` = highest-numbered *active* sprint.** Creating a test sprint as
+  `active` hijacks it for the whole fleet — create fixtures `completed` first.
+- **No delete for `sprint_items`.** An errant enroll is permanent — use `zz/` repos and
+  far-future sprint numbers for tests.
+- **`work next` needs a registered seat** (`--agent-id` or `.partyline/config.json`);
+  the pull is keyed to your identity so resume works.
+- **Rollover lineage is manual** — `spillover` items are enrolled by event, not auto-carried.

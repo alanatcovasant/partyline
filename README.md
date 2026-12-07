@@ -34,8 +34,9 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
   with label-based triage (priority bands `P0`..`P3`, Fibonacci story points `sp-1`..`sp-13`,
   severity `S1`..`S4`, and clusters). Enables atomic item/cluster pulls (`partyline work next`)
   with single-seat affinity, anti-starvation guards, and audit checks for unworked or stale items.
-  `work next --sprint` scopes a pull to a sprint's board; pulls are journaled as `work.next` domain
-  events and `claimed` sprint events (unplanned picks auto-enroll on the current sprint as `touched`).
+  Pulls default to the **current sprint's board** (`--sprint N` for another, `--all` for the whole
+  queue); every pull — hit or miss — is journaled as a `work.next` domain event and `claimed`
+  sprint events (unplanned picks auto-enroll on the current sprint as `touched`).
 - **Evidence-bound validation queue** — target-bound queue for code-complete work awaiting
   verification on a deployed target (`partyline vq`). Enforces execution over assertions: only an
   `executed` script run captured by the runner with exit code 0 against a deployed commit can move
@@ -351,6 +352,8 @@ partyline post alan_web_1 --type question --recipient sam_api_1 --repo web \
 partyline unread alan_web_1 --mine     # only messages addressed to me
 partyline agents                       # who's on the line, with live/idle/stale + reading
 partyline agents --all                 # everyone ever registered (does this id exist?)
+partyline set-runtime alan_web_1 --model <model-id>   # mid-session harness/model change
+partyline gh-claim show issue:covasant/web#123        # how the claim looks on GitHub (read-only)
 partyline watch
 ```
 
@@ -396,17 +399,51 @@ partyline queue sync --repo covasant/aura --operator alan
 partyline queue list --repo aura --state ready
 partyline queue audit --repo aura
 
-# Atomically pull the highest priority ready cluster in scope (capped at 13 points)
-# --github also marks the claim on GitHub (label + comment)
+# Atomically pull the highest priority ready item on the CURRENT SPRINT's board
+# (capped at 13 points; --github also marks the claim on GitHub: label + comment).
+# Bare `work next` resolves the current sprint — the board is the scope AND the
+# denominator every sprint report measures.
 partyline work next --queue aura --github
 
-# Scope the pull to the current sprint's board (or a specific sprint number);
-# every pull — hit or miss — is journaled as a `work.next` event (`partyline events`),
+# Scope to a specific sprint, or opt out of sprint scoping entirely:
+partyline work next --queue aura --sprint 19     # that sprint's board
+partyline work next --queue aura --all           # whole queue, any sprint or none
+
+# Every pull — hit or miss — is journaled as a `work.next` event (`partyline events`),
 # and the claim is recorded on the sprint ledger as `claimed`
-partyline work next --queue aura --sprint
 
 # Release work back to the queue
 partyline work release --issue covasant/aura#1373 --note "releasing due to blocker" --github
+```
+
+### Sprint ledger (`partyline sprint`)
+
+The operational ledger for sprints — enrolled items (`sprint_items`) are both the pull
+set for `work next` and the denominator of every progress rollup:
+
+```bash
+# Enroll the committed set at sprint start (SPRINT_NN_TRACKING.md or JSON batch)
+partyline sprint seed 19 docs/sprint_reports/SPRINT_19_TRACKING.md --repo covasant/Aura
+
+# Lifecycle events advance an item's stage (1a–1e open, 2 validated, 2b closed w/o PASS)
+partyline sprint record-event --issue 1373 --repo covasant/Aura --type pr_merged --pr 7652 --sha abc1234
+
+# Rollups and projections (enrolled items only, split by committed/spillover/touched)
+partyline sprint summary --sprint 19
+partyline sprint items --sprint 19 --origin committed --stage 1d
+partyline sprint render 19 -o docs/sprint_reports/SPRINT_19_TRACKING.md
+partyline sprint reconcile --sprint 19   # audit ledger vs deploy stamps + evidence
+```
+
+Full runbook for sprint work: `GET /skills/partyline-sprint-ops.md` on the app.
+
+### Domain events & subscriptions
+
+```bash
+partyline emit deploy.completed --target dev-eastus2 --build 0.1.0.dev20261207.1619 --sha f66b415
+partyline events --event-type work.next --limit 20
+partyline subscribe deploy.completed --target dev-eastus2 --note "re-validate" --ttl 86400
+partyline subscriptions        # active subs for your seat (--all for everyone)
 ```
 
 ### Omnigent launcher (`omni-pl`)
