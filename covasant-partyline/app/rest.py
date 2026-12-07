@@ -184,6 +184,11 @@ async def get_standup(
     )
 
 
+@router.get("/sprints")
+async def sprint_list_all() -> list[dict]:
+    return await run_in_threadpool(sprint.list_all_sprints)
+
+
 @router.get("/sprint/current")
 async def sprint_current() -> dict:
     row = await run_in_threadpool(sprint.get_current_sprint)
@@ -228,6 +233,14 @@ async def sprint_list_items(
     limit: int = Query(1000, ge=1, le=5000),
 ) -> list[dict]:
     return await run_in_threadpool(sprint.list_items, sprint_number, stage, origin, owner, limit)
+
+
+@router.get("/sprint/{sprint_number}/full")
+async def sprint_full(sprint_number: int) -> dict:
+    result = await run_in_threadpool(sprint.get_sprint_with_items, sprint_number)
+    if not result:
+        raise HTTPException(404, f"sprint {sprint_number} not found")
+    return result
 
 
 @router.post("/sprint/{sprint_number}/seed")

@@ -549,6 +549,79 @@ async def cancel_subscription(
     return await run_in_threadpool(events.cancel_subscription, UUID(subscription_id), agent_id, force)
 
 
+@mcp.tool()
+async def get_sprint(sprint_number: int) -> dict:
+    """Get a sprint's metadata (number, title, theme, goals, dates, status, capacity, metadata)."""
+    from . import sprint
+
+    return await run_in_threadpool(sprint.get_sprint, sprint_number)
+
+
+@mcp.tool()
+async def list_sprints() -> list[dict]:
+    """List all sprints."""
+    from . import sprint
+
+    return await run_in_threadpool(sprint.list_all_sprints)
+
+
+@mcp.tool()
+async def get_sprint_summary(sprint_number: int) -> dict:
+    """Get a sprint's roll-up summary (totals, stage counts, origin counts, by-owner)."""
+    from . import sprint
+
+    return await run_in_threadpool(sprint.get_summary, sprint_number)
+
+
+@mcp.tool()
+async def get_sprint_items(
+    sprint_number: int,
+    stage: str | None = None,
+    origin: str | None = None,
+    owner: str | None = None,
+    limit: int = 1000,
+) -> list[dict]:
+    """Get sprint items (related issues) with their stage, origin, owner, validation result, build stamp, evidence, PRs."""
+    from . import sprint
+
+    return await run_in_threadpool(sprint.list_items, sprint_number, stage, origin, owner, limit)
+
+
+@mcp.tool()
+async def get_sprint_full(sprint_number: int) -> dict:
+    """Get a sprint together with its summary and all related items in one call."""
+    from . import sprint
+
+    return await run_in_threadpool(sprint.get_sprint_with_items, sprint_number)
+
+
+@mcp.tool()
+async def create_or_update_sprint(
+    sprint_number: int,
+    title: str,
+    theme: str | None = None,
+    start_date: str | None = None,
+    end_date: str | None = None,
+    status: str = "active",
+    capacity_days: float | None = None,
+    goals: list[dict] | None = None,
+) -> dict:
+    """Create or update a sprint's metadata (number, title, theme, goals, dates, capacity, status)."""
+    from . import sprint
+
+    body = sprint.SprintCreate(
+        sprint_number=sprint_number,
+        title=title,
+        theme=theme,
+        start_date=start_date,
+        end_date=end_date,
+        status=status,
+        capacity_days=capacity_days,
+        goals=goals or [],
+    )
+    return await run_in_threadpool(sprint.create_or_update_sprint, body)
+
+
 @mcp.prompt()
 def onboard_me(agent_id: str, owner: str = "", repo: str = "") -> str:
     """Walk this agent through joining the Partyline for the first time."""

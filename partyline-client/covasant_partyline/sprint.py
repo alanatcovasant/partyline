@@ -105,6 +105,43 @@ def parse_tracker_markdown(path: Path, sprint_number: int, default_repo: str = "
     }
 
 
+def _print_sprint(res: dict) -> None:
+    """Pretty-print a sprint object's key properties."""
+    sp = res.get("sprint") if isinstance(res.get("sprint"), dict) else res
+    if not isinstance(sp, dict):
+        print(json.dumps(res, indent=2))
+        return
+    print(f"Sprint {sp.get('sprint_number')}: {sp.get('title')}")
+    if sp.get("theme"):
+        print(f"  Theme: {sp['theme']}")
+    if sp.get("status"):
+        print(f"  Status: {sp['status']}")
+    if sp.get("start_date"):
+        print(f"  Start: {sp['start_date']}")
+    if sp.get("end_date"):
+        print(f"  End: {sp['end_date']}")
+    if sp.get("capacity_days") is not None:
+        print(f"  Capacity: {sp['capacity_days']} days")
+    goals = sp.get("goals") or []
+    if goals:
+        print("  Goals:")
+        for g in goals:
+            if isinstance(g, dict):
+                title = g.get("title") or g.get("name") or str(g)
+                owner = g.get("owner")
+                issues = g.get("linked_issues") or []
+                line = f"    - {title}"
+                if owner:
+                    line += f" (owner: {owner})"
+                if issues:
+                    line += f" [issues: {', '.join('#'+str(n) for n in issues)}]"
+                print(line)
+            else:
+                print(f"    - {g}")
+    if sp.get("metadata"):
+        print(f"  Metadata: {json.dumps(sp['metadata'])}")
+
+
 def command(args: argparse.Namespace) -> None:
     from . import cli
 
@@ -112,7 +149,7 @@ def command(args: argparse.Namespace) -> None:
 
     if args.action == "current":
         res = cli._request("GET", base_url, "/api/sprint/current")
-        print(json.dumps(res, indent=2))
+        _print_sprint(res)
         return
 
     if args.action == "list":
@@ -126,7 +163,7 @@ def command(args: argparse.Namespace) -> None:
             current = cli._request("GET", base_url, "/api/sprint/current")
             sprint_num = current["sprint_number"]
         res = cli._request("GET", base_url, f"/api/sprint/{sprint_num}")
-        print(json.dumps(res, indent=2))
+        _print_sprint(res)
         return
 
     if args.action == "summary":

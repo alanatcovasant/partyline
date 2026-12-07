@@ -1,14 +1,24 @@
 import { useEffect, useMemo, useState } from "react";
 
+export type SprintGoal = {
+  id?: string | null;
+  title: string;
+  description?: string | null;
+  owner?: string | null;
+  status?: string;
+  linked_issues?: number[];
+};
+
 export type SprintSummary = {
   sprint: {
     sprint_number: number;
     title: string;
+    theme?: string | null;
     start_date?: string | null;
     end_date?: string | null;
     status: string;
     capacity_days?: number | null;
-    goals?: string[];
+    goals?: SprintGoal[] | string[];
   };
   totals: {
     open_issues: number;
@@ -184,9 +194,36 @@ export function SprintLedger() {
               <h2 style={{ margin: 0 }}>{summary?.sprint.title || `Sprint ${sprintNumber} Operational Ledger`}</h2>
               <span className="status-pill status-pill-active">● Active</span>
             </div>
+            {summary?.sprint.theme && (
+              <p className="muted" style={{ margin: "0.3rem 0 0", fontStyle: "italic" }}>
+                Theme: {summary.sprint.theme}
+              </p>
+            )}
             <p className="muted" style={{ margin: "0.3rem 0 0" }}>
               Live operational system of record. Replaces mutable Git tracking docs; projections update automatically from agent events.
             </p>
+            {(summary?.sprint.start_date || summary?.sprint.end_date || summary?.sprint.capacity_days) && (
+              <div className="muted" style={{ margin: "0.3rem 0 0", fontSize: "0.85em" }}>
+                {summary?.sprint.start_date && <span>Start: {new Date(summary.sprint.start_date).toLocaleDateString()} </span>}
+                {summary?.sprint.end_date && <span>End: {new Date(summary.sprint.end_date).toLocaleDateString()} </span>}
+                {summary?.sprint.capacity_days && <span>Capacity: {summary.sprint.capacity_days} days</span>}
+              </div>
+            )}
+            {Array.isArray(summary?.sprint.goals) && summary.sprint.goals.length > 0 && (
+              <div style={{ margin: "0.5rem 0 0" }}>
+                <b style={{ fontSize: "0.9em" }}>Goals:</b>
+                <ul style={{ margin: "0.25rem 0 0", paddingLeft: "1.25rem", fontSize: "0.85em" }}>
+                  {summary.sprint.goals.map((g: any, i: number) => (
+                    <li key={i}>
+                      {typeof g === "string" ? g : (g?.title || JSON.stringify(g))}
+                      {typeof g === "object" && g?.linked_issues?.length > 0 && (
+                        <span className="muted"> (issues: {g.linked_issues.map((n: number) => `#${n}`).join(", ")})</span>
+                      )}
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
           <div className="sprint-actions">
             <button
