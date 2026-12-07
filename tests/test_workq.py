@@ -26,6 +26,7 @@ async def line(client):
 
     sfx = uuid4().hex[:8]
     repo = f"zz/q{sfx}"
+    sprint_no = 88000000 + int(sfx[:4], 16)  # a private sprint, far above any real one
     ag = {k: f"wq_{k}_{sfx}" for k in "ab"}
     for a in ag.values():
         await client.post("/api/agents", json={"agent_id": a, "owner": "test", "repo": f"q{sfx}"})
@@ -45,10 +46,15 @@ async def line(client):
         return {r["source_ref"].split("#")[1]: r["state"] for r in rows}
 
     yield type("L", (), dict(client=client, repo=repo, ag=ag, sync=staticmethod(sync), iss=staticmethod(iss),
-                             states=staticmethod(states)))
+                             states=staticmethod(states), sprint=sprint_no))
     workq.purge_test_repo(repo)
     with db.get_pool().connection() as conn:
         conn.execute("DELETE FROM claims WHERE agent_id = ANY(%s)", (list(ag.values()),))
+        # pull journaling writes sprint rows: the test sprint cascades, and `touched` enrollments on other
+        # sprints (an unscoped pull records a claim on whatever sprint is current) are removed by repo
+        conn.execute("DELETE FROM sprint_events WHERE repo = %s", (repo,))
+        conn.execute("DELETE FROM sprint_items WHERE repo = %s", (repo,))
+        conn.execute("DELETE FROM sprints WHERE sprint_number = %s", (sprint_no,))
         conn.commit()
 
 
@@ -239,3 +245,38 @@ async def test_work_next_claims_a_whole_cluster_or_nothing(line):
     assert (await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo})).json()["resumed"] is True
     other = (await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo})).json()
     assert [m["source_ref"].split("#")[1] for m in other["members"]] == ["3"]
+
+
+@pytest.mark.anyio
+async def test_sprint_scoped_pull_is_journaled(line):
+    c, a, b = line.client, line.ag["a"], line.ag["b"]
+    await line.sync([line.iss(1, ["P0", "sp-8"]), line.iss(2, ["P3", "sp-1"])])
+    # enroll only #2 on the sprint board, as committed work (any event materializes the sprint_items row)
+    r = await c.post(f"/api/sprint/{line.sprint}/events",
+                     json={"issue_number": 2, "repo": line.repo, "event_type": "planned",
+                           "agent_id": a, "payload": {"origin": "committed"}})
+    assert r.status_code == 200, r.text
+    # POSITIVE: the sprint-scoped pull hands out the enrolled item even though #1 outranks it globally
+    r = await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 200, r.text
+    assert r.json()["source_ref"] == f"{line.repo}#2"
+    # the exchange is journaled twice: a `claimed` sprint event on the ledger ...
+    ev = (await c.get(f"/api/sprint/{line.sprint}/events", params={"issue_number": 2})).json()
+    assert any(e["event_type"] == "claimed" and e["agent_id"] == a for e in ev)
+    # ... and a `work.next` domain event carrying the outcome
+    ev = (await c.get("/api/events", params={"event_type": "work.next"})).json()
+    assert any(e["attributes"].get("result") == "claimed" and e["attributes"].get("agent_id") == a
+               and e["attributes"].get("sprint") == line.sprint for e in ev)
+    # NEGATIVE: another seat scoped to the same sprint (by number or `current`) gets nothing — #2 is
+    # claimed, #1 is not enrolled — and the miss is journaled too
+    r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 404
+    r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo, "sprint": 0})
+    assert r.status_code == 404     # the test sprint is the highest-numbered active one, so `0` resolves to it
+    ev = (await c.get("/api/events", params={"event_type": "work.next"})).json()
+    assert any(e["attributes"].get("result") == "empty" and e["attributes"].get("agent_id") == b for e in ev)
+    # an unscoped pull still works and auto-enrolls what it touches on the current sprint as `touched`
+    r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo})
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#1")
+    items = (await c.get(f"/api/sprint/{line.sprint}/items")).json()
+    assert {i["issue_number"]: i["origin"] for i in items} == {1: "touched", 2: "committed"}
