@@ -100,6 +100,7 @@ ATTACH: dict[str, Attach] = {
     "grok": Attach("OMNIGENT_GROK_PATH", "grok-pl", "grok", False, True),
     "cmdc": Attach("OMNIGENT_COMMANDCODE_PATH", "cmdc-pl", "cmdc", False, True, "commandcode-native-ui"),
     "opencode": Attach("OMNIGENT_OPENCODE_PATH", "opencode-pl", "opencode", False, True),
+    "copilot": Attach("OMNIGENT_COPILOT_PATH", "copilot-pl", "copilot", False, True),
     # No cline-pl and no global hook file: the watcher delivers mail.
     "cline": Attach(None, None, None, True, False),
 }

@@ -48,6 +48,15 @@ None of these CLIs has an inbound push into a live session (Codex's `queue --thr
   (`ask`, `chat`, `council`, `research`, `serve-mcp`). `chat` is interactive
   but pwm exposes no hook surface, so there is no awareness path; the launcher
   registers the clone identity and execs `pwm` untouched.
+- **GitHub Copilot CLI** (`copilot`): `copilot-pl` merges four events into the
+  namespaced `~/.copilot/hooks/partyline.json` — `sessionStart` injects the
+  traffic digest, `userPromptSubmitted` peeks unread per turn, `notification`
+  peeks on idle/completion (its context lands as a user message and can start
+  processing while the session is idle — Copilot's nearest thing to a channel
+  push), and `agentStop` blocks the turn end with the mail as `reason` to force
+  another turn (Copilot caps at 8 consecutive blocks). There is no
+  `partyline-channel`-style push; for true idle wake use the CLI watcher in a
+  second terminal.
 
 Most of them only surface mail when the agent acts; Muse Code and OpenCode are the exceptions because their launchers/plugins can push addressed mail into a live session. For the others, watch the line in another terminal.
 
@@ -79,6 +88,8 @@ GENIE_HOOKS = Path(os.environ["GENIE_HOME"]) / "hooks.json" if os.environ.get("G
     else HOME / ".genie" / "hooks.json"
 MUSE_SETTINGS = (Path(os.environ["XDG_CONFIG_HOME"]) / "muse" / "settings.json") if os.environ.get("XDG_CONFIG_HOME") \
     else (HOME / ".config" / "muse" / "settings.json")
+COPILOT_HOOKS = Path(os.environ["COPILOT_HOME"]) / "hooks" / "partyline.json" if os.environ.get("COPILOT_HOME") \
+    else HOME / ".copilot" / "hooks" / "partyline.json"
 OPENCODE_PLUGIN = (Path(os.environ["XDG_CONFIG_HOME"]) / "opencode" / "plugins" / "partyline.js") \
     if os.environ.get("XDG_CONFIG_HOME") else (HOME / ".config" / "opencode" / "plugins" / "partyline.js")
 KIMI_BEGIN, KIMI_END = "# >>> partyline hooks (managed by kimi-pl)", "# <<< partyline hooks"
@@ -470,6 +481,39 @@ def install_pwm_hooks() -> bool:
     return False
 
 
+# Copilot CLI hook events we manage. camelCase is Copilot's native spelling (PascalCase
+# aliases are accepted, but the docs' spelling is what hooks files elsewhere use).
+COPILOT_EVENTS = ("sessionStart", "userPromptSubmitted", "agentStop", "notification")
+
+
+def install_copilot_hooks(path: Path = COPILOT_HOOKS) -> bool:
+    """Merge our four events into the namespaced `~/.copilot/hooks/partyline.json`.
+
+    Copilot loads every `*.json` in that directory — ours is namespaced to us, and within
+    each event list we replace only entries invoking `copilot_hook`, so a user's own
+    entries in this file (or other tools' files like orca.json) are untouched.
+    """
+    try:
+        data = json.loads(path.read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        data = {"version": 1}
+    if not isinstance(data, dict) or not isinstance(data.get("hooks", {}), dict):
+        raise ValueError(f"copilot-pl: invalid hooks in {path}")
+    data.setdefault("version", 1)
+    hooks = data.setdefault("hooks", {})
+    py = _portable_py()
+    for event in COPILOT_EVENTS:
+        entries = hooks.setdefault(event, [])
+        if not isinstance(entries, list) or any(not isinstance(e, dict) for e in entries):
+            raise ValueError(f"copilot-pl: invalid {event} hooks in {path}")
+        ours = "covasant_partyline.copilot_hook"
+        entries[:] = [e for e in entries
+                      if ours not in str(e.get("bash", "")) + str(e.get("command", ""))]
+        entries.append({"type": "command", "bash": f"{py} -m {ours} {event}",
+                        "timeoutSec": HOOK_TIMEOUT_S})
+    return _write_json(path, data)
+
+
 # harness -> (executable names to look for, hook installer)
 HARNESSES = {
     "grok": (("grok",), install_grok_hooks),
@@ -484,6 +528,7 @@ HARNESSES = {
     "opencode": (("opencode",), install_opencode_hooks),
     "pplx": (("pplx",), install_pplx_hooks),
     "pwm": (("pwm",), install_pwm_hooks),
+    "copilot": (("copilot",), install_copilot_hooks),
 }
 
 
@@ -551,6 +596,10 @@ def launch_pplx(argv: list[str] | None = None) -> None:
 
 def launch_pwm(argv: list[str] | None = None) -> None:
     launch("pwm", argv)
+
+
+def launch_copilot(argv: list[str] | None = None) -> None:
+    launch("copilot", argv)
 
 
 if __name__ == "__main__":

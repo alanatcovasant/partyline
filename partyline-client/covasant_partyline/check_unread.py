@@ -92,10 +92,16 @@ def _unseen(agent_id: str, msgs: list) -> list:
 
 def _emit(context: str, hook_event_name: str = "UserPromptSubmit") -> None:
     fmt = os.getenv("PARTYLINE_HOOK_FORMAT") or ""
-    # Grok Build and Devin stop gates: blocking the stop feeds `reason` back and the agent
-    # runs another round. Grok's is the only one where that round is a user message.
-    if fmt in ("grok_stop", "cmdc_stop", "devin_stop"):
+    # Grok Build, Devin and Copilot stop gates: blocking the stop feeds `reason` back and the
+    # agent runs another round. Grok's is the only one where that round is a user message.
+    if fmt in ("grok_stop", "cmdc_stop", "devin_stop", "copilot_stop"):
         print(json.dumps({"decision": "block", "reason": context}))
+        return
+    # Copilot CLI reads context from a flat top-level additionalContext — not VS Code's
+    # hookSpecificOutput wrapper. On `notification` it lands as a user message and can wake
+    # an idle session.
+    if fmt == "copilot":
+        print(json.dumps({"additionalContext": context}))
         return
     # Kimi's Stop hook works the same way but reads the verdict from hookSpecificOutput: a deny
     # re-runs the turn with `permissionDecisionReason` as the user message (once per stop).
@@ -170,7 +176,8 @@ def main() -> None:
         return
     if (os.getenv("PARTYLINE_HOOK_FORMAT") or "") == "grok_stop" and not grok_stop_ok:
         return
-    if (os.getenv("PARTYLINE_HOOK_FORMAT") or "") in ("cmdc_stop", "devin_stop") and not cmdc_stop_ok:
+    if (os.getenv("PARTYLINE_HOOK_FORMAT") or "") in ("cmdc_stop", "devin_stop", "copilot_stop") \
+            and not cmdc_stop_ok:
         return
 
     # One resolution chain, shared with cli/channel/outbox/hook (cli.resolve_*): flag/env →
@@ -197,7 +204,8 @@ def main() -> None:
     except Exception:
         return
 
-    if (os.getenv("PARTYLINE_HOOK_FORMAT") or "") in ("grok_stop", "kimi_stop", "cmdc_stop", "devin_stop"):
+    if (os.getenv("PARTYLINE_HOOK_FORMAT") or "") in (
+            "grok_stop", "kimi_stop", "cmdc_stop", "devin_stop", "copilot_stop"):
         msgs = _unseen(agent_id, msgs)
     if not msgs:
         return

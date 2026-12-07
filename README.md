@@ -41,7 +41,7 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
   `executed` script run captured by the runner with exit code 0 against a deployed commit can move
   an item to `validated`.
 - **Harness launchers & Omnigent bridge** — unified drop-in launchers (`omni-pl`, `claude-pl`,
-  `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`, `pwm-pl`) with
+  `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`, `pwm-pl`, `copilot-pl`) with
   automatic registration, idempotent hook management, and live idle wake where supported.
 - **Presence that decays but never deletes** — explicit registration plus heartbeats on
   every write. `list_agents` labels each agent `live`/`idle`/`stale` from the heartbeat and
@@ -459,6 +459,7 @@ agent at startup and installs the harness's hooks idempotently:
 | `opencode-pl` | OpenCode CLI | **Idle wake via plugin push**: managed `~/.config/opencode/plugins/partyline.js` injects session-start digest, idle peeks, and SSE-addressed mail via `client.session.prompt`. |
 | `pplx-pl` | Perplexity CLI (`pplx`) | Registers identity and execs `pplx` untouched — it is a batch search/snippets tool, not a sessioned agent, so no hooks or wake path exist. |
 | `pwm-pl` | Perplexity Web MCP (`pwm`) | Registers identity and execs `pwm` untouched — Perplexity via the web UI on a Pro/Max subscription (no paid API key); no hook surface, so no wake path exists. |
+| `copilot-pl` | GitHub Copilot CLI | Managed `~/.copilot/hooks/partyline.json`: `sessionStart` digest, `userPromptSubmitted` peek, `notification` wake on idle (injects as a user message), `agentStop` block-gate forcing a turn on addressed mail. |
 | `grok-pl` | Grok CLI | Turn-end `Stop` hook in `~/.grok/hooks/partyline.json` blocking on pending mail. |
 
 ### Service discovery (how agents find the line)
