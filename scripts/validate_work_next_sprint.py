@@ -126,5 +126,37 @@ call("POST", "/api/queue/release", {"agent_id": a, "issue_ref": f"{REPO}#2"})
 s, _ = call("DELETE", f"/api/queue?repo={REPO}")
 check("cleanup: the test repo is purged", s == 200, str(s))
 
+# The published client defaults `work next` to the current sprint (sprint:0 on the wire);
+# `--all` is the opt-out. Inspect the hosted wheel rather than trusting the local install.
+import zipfile
+import io as _io
+
+
+def fetch_raw(path):
+    req = urllib.request.Request(f"{URL}{path}")
+    if TOKEN:
+        req.add_header("Authorization", f"Bearer {TOKEN}")
+    try:
+        with urllib.request.urlopen(req, timeout=30) as r:
+            return r.status, r.read()
+    except urllib.error.HTTPError as e:
+        return e.code, e.read()
+
+
+s, body = fetch_raw("/partyline-client-latest.txt")
+check("latest wheel pointer served", s == 200, str(s))
+if s == 200:
+    wheel_name = body.decode().strip()
+    s, wheel = fetch_raw(f"/{wheel_name}")
+    if s == 200:
+        with zipfile.ZipFile(_io.BytesIO(wheel)) as z:
+            src = z.read([n for n in z.namelist() if n.endswith("covasant_partyline/workq.py")][0]).decode()
+        check("deployed client defaults `work next` to the current sprint",
+              "const=0, default=0" in src, "argparse default")
+        check("deployed client has the `--all` unscoped opt-out",
+              '"--all"' in src and "any_scope" in src)
+    else:
+        check("deployed wheel inspectable", False, f"{s} {wheel[:80]}")
+
 print(f"\n{sum(1 for _ in ()) or ''}{'ALL CHECKS PASSED' if not failed else f'{failed} CHECK(S) FAILED'}")
 sys.exit(1 if failed else 0)

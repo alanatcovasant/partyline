@@ -86,7 +86,7 @@ def command(args):
     if scope == "work" and act == "next":
         item = cli._request("POST", args.url, "/api/queue/next",
                             {"agent_id": agent, "queue": args.queue, "branch": args.branch,
-                             "sprint": args.sprint})
+                             "sprint": None if args.any_scope else args.sprint})
         _out(item)
         if args.github or _gh_env():
             from . import cli as _cli, ghclaim
@@ -136,10 +136,13 @@ def add_parser(sub):
 
     w = sub.add_parser("work", help="Pull and release work from the queue")
     wa = w.add_subparsers(dest="action", required=True)
-    p = wa.add_parser("next", help="Claim the next ready issue in scope (or resume your own)")
+    p = wa.add_parser("next", help="Claim the next ready item on the sprint board (or resume your own)")
     p.add_argument("--queue", help="A repo (Aura or covasant/Aura). Default: the repo you registered with")
-    p.add_argument("--sprint", nargs="?", const=0, type=int, metavar="N",
-                   help="Only pull items enrolled on sprint N's board; bare --sprint = the current sprint")
+    g = p.add_mutually_exclusive_group()
+    g.add_argument("--sprint", nargs="?", const=0, default=0, type=int, metavar="N",
+                   help="Only pull items enrolled on sprint N's board (default: the current sprint)")
+    g.add_argument("--all", dest="any_scope", action="store_true",
+                   help="Ignore the sprint board; pull the best ready item anywhere in the queue")
     p.add_argument("--branch")
     p.add_argument("--github", action="store_true", help="Also leave the claim comment and label in GitHub")
     p.add_argument("--agent-id")

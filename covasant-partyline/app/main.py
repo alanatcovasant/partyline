@@ -25,6 +25,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import re
 import time
 from uuid import uuid4
 from contextlib import asynccontextmanager
@@ -191,19 +192,24 @@ app.include_router(rest_router)
 app.mount("/mcp", mcp_app)
 
 
-# The canonical using-partyline skill, served so any agent (or human) can fetch it on
-# demand instead of carrying it in context. deploy.sh snapshots the plugin skill file to
-# app/using-partyline.md (gitignored + force-synced like __version__.py — see databricks.yml
-# sync.include). Registered before the SPA mount at "/" so this path wins.
-_SKILL_MD = Path(__file__).resolve().parent / "using-partyline.md"
+# Hosted skills (using-partyline, partyline-sprint-ops, ...), served so any agent or human
+# can fetch them on demand instead of carrying them in context. deploy.sh snapshots every
+# partyline-plugin/skills/<name>/SKILL.md to app/skills/<name>.md (gitignored + force-synced
+# like __version__.py — see databricks.yml sync.include). Registered before the SPA mount at
+# "/" so this path wins.
+_SKILLS_DIR = Path(__file__).resolve().parent / "skills"
+_SKILL_NAME = re.compile(r"^[a-z0-9][a-z0-9-]{0,63}$")
 
 
-@app.get("/skills/using-partyline.md")
-async def using_partyline_skill() -> Response:
-    if not _SKILL_MD.is_file():
+@app.get("/skills/{name}.md")
+async def hosted_skill(name: str) -> Response:
+    if not _SKILL_NAME.match(name):
+        raise HTTPException(status_code=404, detail="no such skill")
+    skill_md = _SKILLS_DIR / f"{name}.md"
+    if not skill_md.is_file():
         raise HTTPException(status_code=404, detail="skill not published in this build")
     return Response(
-        _SKILL_MD.read_text(encoding="utf-8"),
+        skill_md.read_text(encoding="utf-8"),
         media_type="text/markdown; charset=utf-8",
     )
 

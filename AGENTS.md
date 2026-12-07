@@ -56,6 +56,20 @@ Key CLI commands:
   (supported events: `claimed`, `branch_created`, `pr_opened`, `pr_merged`, `deployed`,
   `validation_started`, `validation_passed`, `validation_failed`, `blocked`, `unblocked`, `closed`, `handoff`).
 - `partyline sprint reconcile --sprint 18` — audit Lakebase state against deploy stamps and evidence comments.
+- `partyline sprint seed <N> <file>` — bulk-enroll the committed set at sprint start
+  (`SPRINT_NN_TRACKING.md` or JSON). The board is the denominator: un-enrolled issues are
+  invisible to `work next` and to every progress rollup.
+
+Work allocation and validation (see `/skills/partyline-sprint-ops.md` on the app for the
+full runbook):
+- `partyline work next [--sprint N|--all] [--github]` — atomically claim the best ready
+  item; default scope is the current sprint's board. Every pull is journaled (`work.next`).
+- `partyline queue sync|list|audit --repo o/r` — mirror GitHub issues in, inspect order and
+  untriaged/excluded intake. An item is pullable only when enrolled + mirrored + triaged.
+- `partyline work release --issue o/r#N` — hand work back.
+- `partyline vq enqueue|next|run|record|retire` — evidence-bound deployed-validation queue.
+- `partyline standup [--all] [--markdown]` — per-person shipped / in-flight / blocked rollup.
+- `partyline emit|events|subscribe|unsubscribe` — domain events (deploy.completed, …).
 
 Multiple agents work these repos in parallel. There are two ways to reach the line;
 **prefer the CLI + hooks path** and load MCP only when you specifically want typed tools.

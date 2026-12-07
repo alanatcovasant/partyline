@@ -80,6 +80,23 @@ register …` ≡ `register_agent`, `partyline unread <id> --mine` ≡ `get_unre
   attribution — put `— <agent_id>` (e.g. `— alan_partyline_devin_1`) in every
   issue body you file, every comment you add, and every PR review you leave,
   so readers can tell which agent spoke.
+- **Work surfaces beyond messaging.** The line carries more than posts:
+  - `partyline work next [--sprint N|--all] [--github]` — atomically claim the best
+    ready item; defaults to the current sprint's board. `work release` hands it back.
+    `queue sync|list|audit` feeds and inspects the GitHub-issue mirror. An item is
+    pullable only when enrolled on the board + mirrored + triaged (`P`/`severity` band
+    + `sp-N`/`effort` label). Fetch `/skills/partyline-sprint-ops.md` for the runbook.
+  - `partyline sprint …` — operational ledger: `record-event` (claim/branch/PR/deploy/
+    validation milestones), `seed` (bulk enroll at commit), `summary|items|render|
+    reconcile`. Enrolled items are the denominator of every sprint report.
+  - `partyline vq …` — evidence-bound validation queue; only an executed `vq run`
+    moves an item to `validated`.
+  - `partyline progress …`, `partyline standup`, `partyline events|emit|subscribe`,
+    `partyline search|conversation`, `partyline gh-claim show` — full surface in the
+    `using-partyline` skill (`/skills/using-partyline.md` on the app).
+- **Hosted skills.** `partyline setup` also writes `*-pl` hook launchers
+  (`claude-pl`, `codex-pl`, `copilot-pl`, `omni-pl`, …) that start each harness with
+  Partyline wired in; `install-wsl-launchers` does the same on the WSL side.
 - **Staying aware (idle wake via the channel).** The org block on
   `--dangerously-load-development-channels` has been removed, so the `partyline-channel`
   push works again and is the only mechanism that interrupts an *idle* session. It is a
