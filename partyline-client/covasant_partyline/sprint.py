@@ -142,10 +142,52 @@ def _print_sprint(res: dict) -> None:
         print(f"  Metadata: {json.dumps(sp['metadata'])}")
 
 
+def _sprint_body(cur: dict, **overrides) -> dict:
+    """Build a POST /api/sprint upsert body preserving the existing sprint's fields."""
+    body = {
+        "sprint_number": cur["sprint_number"],
+        "title": cur.get("title") or f"Sprint {cur['sprint_number']}",
+        "theme": cur.get("theme"),
+        "start_date": cur.get("start_date"),
+        "end_date": cur.get("end_date"),
+        "status": cur.get("status") or "active",
+        "capacity_days": cur.get("capacity_days"),
+        "goals": cur.get("goals") or [],
+        "metadata": cur.get("metadata") or {},
+    }
+    body.update(overrides)
+    return body
+
+
 def command(args: argparse.Namespace) -> None:
     from . import cli
 
     base_url = args.url
+
+    if args.action in ("activate", "close"):
+        sprint_num = args.sprint
+        cur = cli._request("GET", base_url, f"/api/sprint/{sprint_num}")
+        status = "active" if args.action == "activate" else "completed"
+        res = cli._request("POST", base_url, "/api/sprint", _sprint_body(cur, status=status))
+        _print_sprint(res)
+        return
+
+    if args.action == "goals":
+        sprint_num = args.sprint
+        if not sprint_num:
+            current = cli._request("GET", base_url, "/api/sprint/current")
+            sprint_num = current["sprint_number"]
+        cur = cli._request("GET", base_url, f"/api/sprint/{sprint_num}")
+        if args.file:
+            goals = json.loads(Path(args.file).read_text(encoding="utf-8"))
+            if not isinstance(goals, list):
+                sys.exit("partyline: goals file must contain a JSON list of goal objects")
+            res = cli._request("POST", base_url, "/api/sprint", _sprint_body(cur, goals=goals))
+            print(f"Set {len(goals)} goal(s) on sprint {sprint_num}.")
+            _print_sprint(res)
+        else:
+            _print_sprint(cur)
+        return
 
     if args.action == "current":
         res = cli._request("GET", base_url, "/api/sprint/current")
@@ -260,7 +302,7 @@ def command(args: argparse.Namespace) -> None:
             sprint_num = current["sprint_number"]
 
         repo = args.repo or "covasant/Aura"
-        path = f"/api/sprint/{sprint_num}/render?{urllib.parse.urlencode({'repo': repo})}"
+        path = f"/api/sprint/{sprint_num}/render?{urllib.parse.urlencode({'repo': repo, 'format': args.format})}"
         _, content_bytes, _ = _request_raw("GET", base_url, path)
         content = content_bytes.decode("utf-8")
 
@@ -293,6 +335,19 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
 
     # current
     sp.add_parser("current", help="Show current active sprint")
+
+    # activate
+    s_act = sp.add_parser("activate", help="Activate a sprint (completes any other active sprint)")
+    s_act.add_argument("sprint", type=int, help="Sprint number to activate")
+
+    # close
+    s_close = sp.add_parser("close", help="Mark a sprint completed")
+    s_close.add_argument("sprint", type=int, help="Sprint number to close")
+
+    # goals
+    s_goals = sp.add_parser("goals", help="Show or set sprint goals")
+    s_goals.add_argument("--sprint", type=int, help="Sprint number (default: active sprint)")
+    s_goals.add_argument("--file", help="JSON file with a list of goal objects to set")
 
     # list
     sp.add_parser("list", help="List all sprints")
@@ -342,6 +397,8 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     s_ren = sp.add_parser("render", help="Render sprint tracking markdown snapshot")
     s_ren.add_argument("--sprint", type=int, help="Sprint number (default: active sprint)")
     s_ren.add_argument("--repo", default="covasant/Aura", help="Repository name")
+    s_ren.add_argument("--format", choices=["markdown", "marp"], default="markdown",
+                       help="Output format: tracking markdown or Marp close-out deck")
     s_ren.add_argument("--output", "-o", help="Output file path (default: stdout)")
 
     # reconcile
