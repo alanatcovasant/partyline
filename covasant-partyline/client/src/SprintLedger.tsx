@@ -56,12 +56,14 @@ export type SprintItem = {
   updated_at: string;
 };
 
+const STAGE_ORDER = ["1a", "1b", "1c", "1d", "1e", "2", "2b"] as const;
+
 const STAGE_CONFIG: Record<string, { label: string; color: string; desc: string; icon: string }> = {
-  "1a": { label: "1a. Filed / Assigned", color: "#64748b", desc: "No active branch yet", icon: "📝" },
-  "1b": { label: "1b. In Progress", color: "#0284c7", desc: "Branch active, work in flight", icon: "🔨" },
-  "1c": { label: "1c. PR Open", color: "#f59e0b", desc: "Awaiting review or CI", icon: "🔄" },
-  "1d": { label: "1d. Merged (Pending Deploy)", color: "#8b5cf6", desc: "In develop, awaiting deploy stamp", icon: "📦" },
-  "1e": { label: "1e. Deployed (Pending Validation)", color: "#ec4899", desc: "Deployed, in validation queue", icon: "🧪" },
+  "1a": { label: "1a. Deployed, awaiting validation", color: "#ec4899", desc: "Deployed to a target, awaiting executed validation", icon: "🧪" },
+  "1b": { label: "1b. Pending deploy", color: "#8b5cf6", desc: "Fix merged, not yet deployed to a target", icon: "📦" },
+  "1c": { label: "1c. Merged, no deploy label", color: "#f59e0b", desc: "In develop, carrying no deploy/build stamp", icon: "🔄" },
+  "1d": { label: "1d. No fix merged yet", color: "#0284c7", desc: "Branch or PR in flight, nothing merged", icon: "🔨" },
+  "1e": { label: "1e. Theme implementation / design", color: "#64748b", desc: "Sprint theme work, design or discovery", icon: "📝" },
   "2": { label: "2. Closed (Validated)", color: "#10b981", desc: "Passed test rubric on target", icon: "✅" },
   "2b": { label: "2b. Closed (Unvalidated)", color: "#e11d48", desc: "Closed without executed pass", icon: "⚠️" },
 };
@@ -82,6 +84,7 @@ export function SprintLedger() {
 
   // Filters
   const [stageFilter, setStageFilter] = useState<string>("");
+  const [pctMode, setPctMode] = useState<"points" | "issues">("points");
   const [originFilter, setOriginFilter] = useState<string>("");
   const [openOnly, setOpenOnly] = useState<boolean>(false);
   const [query, setQuery] = useState("");
@@ -359,31 +362,76 @@ export function SprintLedger() {
               </button>
             )}
           </div>
-          <div className="stage-tiles-grid">
-            {Object.entries(STAGE_CONFIG).map(([stKey, cfg]) => {
-              const data = summary.stages[stKey] || { count: 0, points: 0 };
-              const isActive = stageFilter === stKey;
-              return (
-                <button
-                  key={stKey}
-                  type="button"
-                  className={`stage-tile ${isActive ? "active" : ""}`}
-                  style={{ borderTopColor: cfg.color }}
-                  onClick={() => setStageFilter(isActive ? "" : stKey)}
-                  title={`${cfg.desc} - Click to filter`}
-                >
-                  <div className="stage-tile-top">
-                    <span>{cfg.icon} <b>{stKey}</b></span>
-                    <span className="stage-points">{data.points} pts</span>
+          {(() => {
+            const stageTotal = STAGE_ORDER.reduce(
+              (s, k) => s + (pctMode === "points" ? (summary.stages[k]?.points || 0) : (summary.stages[k]?.count || 0)), 0,
+            ) || 1;
+            return (
+              <>
+                <div className="stage-dist-header">
+                  <div className="stage-dist-bar">
+                    {STAGE_ORDER.map((stKey) => {
+                      const data = summary.stages[stKey] || { count: 0, points: 0 };
+                      const share = (pctMode === "points" ? data.points : data.count) / stageTotal * 100;
+                      if (share <= 0) return null;
+                      return (
+                        <div
+                          key={stKey}
+                          className="stage-dist-segment"
+                          style={{ width: `${share}%`, background: STAGE_CONFIG[stKey].color }}
+                          title={`${stKey} — ${data.count} issues, ${data.points} pts (${share.toFixed(1)}% of ${pctMode}) — click to filter`}
+                          onClick={() => setStageFilter(stageFilter === stKey ? "" : stKey)}
+                        />
+                      );
+                    })}
                   </div>
-                  <div className="stage-tile-title">{cfg.label.replace(/^[0-9a-z]+\.\s*/, "")}</div>
-                  <div className="stage-tile-count">
-                    <b>{data.count}</b> issues
+                  <div className="pct-toggle" role="group" aria-label="Distribution basis">
+                    <button
+                      type="button"
+                      className={`btn-tiny ${pctMode === "points" ? "active" : ""}`}
+                      onClick={() => setPctMode("points")}
+                    >
+                      Points %
+                    </button>
+                    <button
+                      type="button"
+                      className={`btn-tiny ${pctMode === "issues" ? "active" : ""}`}
+                      onClick={() => setPctMode("issues")}
+                    >
+                      Issues %
+                    </button>
                   </div>
-                </button>
-              );
-            })}
-          </div>
+                </div>
+                <div className="stage-tiles-grid">
+                  {STAGE_ORDER.map((stKey) => {
+                    const cfg = STAGE_CONFIG[stKey];
+                    const data = summary.stages[stKey] || { count: 0, points: 0 };
+                    const pct = Math.round((pctMode === "points" ? data.points : data.count) / stageTotal * 100);
+                    const isActive = stageFilter === stKey;
+                    return (
+                      <button
+                        key={stKey}
+                        type="button"
+                        className={`stage-tile ${isActive ? "active" : ""}`}
+                        style={{ borderTopColor: cfg.color }}
+                        onClick={() => setStageFilter(isActive ? "" : stKey)}
+                        title={`${cfg.desc} - Click to filter`}
+                      >
+                        <div className="stage-tile-top">
+                          <span>{cfg.icon} <b>{stKey}</b></span>
+                          <span className="stage-points">{data.points} pts · {pct}%</span>
+                        </div>
+                        <div className="stage-tile-title">{cfg.label.replace(/^[0-9a-z]+\.\s*/, "")}</div>
+                        <div className="stage-tile-count">
+                          <b>{data.count}</b> issues
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
+              </>
+            );
+          })()}
         </div>
       )}
 
@@ -481,8 +529,8 @@ export function SprintLedger() {
           Stage:{" "}
           <select value={stageFilter} onChange={(e) => setStageFilter(e.target.value)}>
             <option value="">All Stages</option>
-            {Object.entries(STAGE_CONFIG).map(([k, cfg]) => (
-              <option key={k} value={k}>{cfg.label}</option>
+            {STAGE_ORDER.map((k) => (
+              <option key={k} value={k}>{STAGE_CONFIG[k].label}</option>
             ))}
           </select>
         </label>
