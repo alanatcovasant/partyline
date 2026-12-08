@@ -74,6 +74,21 @@ class SprintItemSeed(BaseModel):
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
+class SprintItemSnapshot(BaseModel):
+    """A GitHub-observed state for one issue, pushed by `sprint refresh` (#44)."""
+    repo: str = Field(min_length=1, max_length=200)
+    issue_number: int = Field(ge=1)
+    gh_state: str | None = Field(None, max_length=16)  # open | closed
+    assignees: list[str] = Field(default_factory=list)
+    labels: list[str] = Field(default_factory=list)
+    merged_prs: list[int] = Field(default_factory=list)
+    points: int | None = None
+
+
+class SprintGitHubSync(BaseModel):
+    items: list[SprintItemSnapshot] = Field(default_factory=list)
+
+
 class SprintSeedBatch(BaseModel):
     sprint_number: int = Field(ge=1)
     title: str | None = None
@@ -441,6 +456,7 @@ def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]
                 ),
             )
 
+        db.enqueue_sprint_refresh(conn, event.repo, event.issue_number)
         conn.commit()
 
     from . import events
@@ -527,7 +543,106 @@ def list_items(
         params.append(limit)
         sql = f"SELECT * FROM sprint_items WHERE {' AND '.join(where)} ORDER BY stage, issue_number LIMIT %s"
         rows = conn.execute(sql, tuple(params)).fetchall()
+        return [_serialize_item(r) for r in rows]
+
+
+_STAGE_LABELS = {
+    "1a": "Deployed, awaiting validation",
+    "1b": "Pending deploy",
+    "1c": "Merged, no deploy label",
+    "1d": "No fix merged yet",
+    "1e": "Theme implementation / design",
+    "2": "Closed (Validated)",
+    "2b": "Closed (Unvalidated)",
+}
+
+# Forward-only ordering: GitHub evidence may advance a stage but never regress it.
+_STAGE_RANK = {"1e": 0, "1d": 1, "1c": 2, "1b": 3, "1a": 4, "2b": 5, "2": 6}
+
+
+def _serialize_item(r: dict[str, Any]) -> dict[str, Any]:
+    """sprint_items row plus the field names the Sprint tab actually renders."""
+    d = dict(r)
+    prs = d.get("prs") or []
+    owner = d.get("owner")
+    meta = d.get("metadata") or {}
+    d["assignee"] = None if (not owner or str(owner).lower() == "unassigned") else owner
+    d["owner_agent_id"] = meta.get("agent_id")
+    d["pr_number"] = prs[-1] if prs else None
+    d["build_stamp"] = d.get("latest_build_stamp")
+    d["validation_result"] = d.get("latest_result")
+    d["evidence_url"] = d.get("latest_evidence_url")
+    d["stage_name"] = _STAGE_LABELS.get(d.get("stage") or "", "")
+    return d
+
+
+def list_refresh_queue(pending: bool = True, limit: int = 500) -> list[dict[str, Any]]:
+    with db.get_pool().connection() as conn:
+        where = "WHERE refreshed_at IS NULL" if pending else ""
+        rows = conn.execute(
+            f"SELECT * FROM sprint_refresh_queue {where} ORDER BY enqueued_at LIMIT %s",
+            (limit,),
+        ).fetchall()
         return [dict(r) for r in rows]
+
+
+def github_sync(sprint_number: int, body: SprintGitHubSync) -> dict[str, Any]:
+    """Apply GitHub snapshots to sprint items (#44).
+
+    Fills assignee/owner, merged PRs and points, and advances stage from GitHub
+    evidence (deployed label → 1a, pending-deploy label → 1b, merged PR → 1c,
+    closed → 2 with PASS evidence else 2b). Stages never regress and Partyline
+    PASS/build-stamp evidence is never overwritten.
+    """
+    applied = skipped = 0
+    now = datetime.now(timezone.utc).isoformat()
+    with db.get_pool().connection() as conn:
+        for snap in body.items:
+            row = conn.execute(
+                "SELECT * FROM sprint_items WHERE sprint_number = %s "
+                "AND lower(repo) = lower(%s) AND issue_number = %s",
+                (sprint_number, snap.repo, snap.issue_number),
+            ).fetchone()
+            if not row:
+                skipped += 1
+                continue
+            row = dict(row)
+            labels = {lb.lower() for lb in snap.labels}
+            stage = row["stage"]
+            if (snap.gh_state or "").lower() == "closed":
+                target = "2" if row["latest_result"] == "PASS" else "2b"
+            elif "deployed" in labels:
+                target = "1a"
+            elif "pending-deploy" in labels:
+                target = "1b"
+            elif snap.merged_prs:
+                target = "1c"
+            else:
+                target = stage
+            if _STAGE_RANK.get(target, 0) > _STAGE_RANK.get(stage, 0):
+                stage = target
+            owner = row["owner"]
+            if snap.assignees and (not owner or str(owner).lower() == "unassigned"):
+                owner = snap.assignees[0]
+            prs = sorted({*(row["prs"] or []), *snap.merged_prs})
+            points = row["points"] or snap.points or 0
+            conn.execute(
+                """UPDATE sprint_items
+                      SET stage = %s, owner = %s, prs = %s::jsonb, points = %s,
+                          metadata = metadata || %s::jsonb,
+                          last_touched_at = now(), updated_at = now()
+                    WHERE id = %s""",
+                (stage, owner, json.dumps(prs), points,
+                 json.dumps({"github_synced_at": now}), row["id"]),
+            )
+            conn.execute(
+                "UPDATE sprint_refresh_queue SET refreshed_at = now() "
+                "WHERE sprint_number = %s AND repo = %s AND issue_number = %s",
+                (sprint_number, snap.repo, snap.issue_number),
+            )
+            applied += 1
+        conn.commit()
+    return {"applied": applied, "skipped": skipped}
 
 
 def seed_items(batch: SprintSeedBatch) -> dict[str, Any]:
