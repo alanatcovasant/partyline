@@ -207,7 +207,10 @@ async def sprint_get(sprint_number: int) -> dict:
 
 @router.post("/sprint")
 async def sprint_create(body: sprint.SprintCreate) -> dict:
-    return await run_in_threadpool(sprint.create_or_update_sprint, body)
+    try:
+        return await run_in_threadpool(sprint.create_or_update_sprint, body)
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
 
 
 @router.post("/sprint/{sprint_number}/events")
@@ -259,9 +262,12 @@ async def sprint_summary(sprint_number: int) -> dict:
 
 
 @router.get("/sprint/{sprint_number}/render")
-async def sprint_render(sprint_number: int, repo: str = "covasant/Aura") -> Response:
+async def sprint_render(sprint_number: int, repo: str = "covasant/Aura", format: str = "markdown") -> Response:
     try:
-        content = await run_in_threadpool(sprint.render_markdown, sprint_number, repo)
+        if format == "marp":
+            content = await run_in_threadpool(sprint.render_marp, sprint_number, repo)
+        else:
+            content = await run_in_threadpool(sprint.render_markdown, sprint_number, repo)
         return Response(content=content, media_type="text/markdown")
     except LookupError as exc:
         raise HTTPException(404, str(exc))

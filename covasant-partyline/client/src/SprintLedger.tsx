@@ -74,6 +74,7 @@ const ORIGIN_CONFIG: Record<string, { label: string; badgeClass: string; color: 
 
 export function SprintLedger() {
   const [sprintNumber, setSprintNumber] = useState<number>(18);
+  const [sprints, setSprints] = useState<any[]>([]);
   const [summary, setSummary] = useState<SprintSummary | null>(null);
   const [items, setItems] = useState<SprintItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -125,6 +126,10 @@ export function SprintLedger() {
       .then((cur) => {
         if (cur?.sprint_number) setSprintNumber(cur.sprint_number);
       })
+      .catch(() => {});
+    fetch("/api/sprints")
+      .then((r) => (r.ok ? r.json() : []))
+      .then(setSprints)
       .catch(() => {});
   }, []);
 
@@ -190,9 +195,26 @@ export function SprintLedger() {
         <div className="sprint-title-row">
           <div>
             <div style={{ display: "flex", alignItems: "center", gap: "0.75rem", flexWrap: "wrap" }}>
-              <span className="sprint-badge">Sprint {sprintNumber}</span>
+              <select
+                className="sprint-badge"
+                style={{ border: "none", cursor: "pointer", font: "inherit" }}
+                value={sprintNumber}
+                onChange={(e) => setSprintNumber(Number(e.target.value))}
+                title="Select sprint"
+              >
+                {sprints.map((s) => (
+                  <option key={s.sprint_number} value={s.sprint_number}>
+                    Sprint {s.sprint_number}{s.status === "active" ? " ●" : ""}
+                  </option>
+                ))}
+                {!sprints.some((s) => s.sprint_number === sprintNumber) && (
+                  <option value={sprintNumber}>Sprint {sprintNumber}</option>
+                )}
+              </select>
               <h2 style={{ margin: 0 }}>{summary?.sprint.title || `Sprint ${sprintNumber} Operational Ledger`}</h2>
-              <span className="status-pill status-pill-active">● Active</span>
+              <span className={`status-pill status-pill-${summary?.sprint.status === "active" ? "active" : "closed"}`}>
+                {summary?.sprint.status === "active" ? "● Active" : `○ ${summary?.sprint.status || ""}`}
+              </span>
             </div>
             {summary?.sprint.theme && (
               <p className="muted" style={{ margin: "0.3rem 0 0", fontStyle: "italic" }}>

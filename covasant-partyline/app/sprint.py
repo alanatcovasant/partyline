@@ -113,8 +113,79 @@ def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
                 json.dumps(body.metadata),
             ),
         ).fetchone()
+        row = dict(row)
+        n = body.sprint_number
+        if row["status"] == "active":
+            # Exactly one active sprint at a time: activating N completes the others.
+            completed = conn.execute(
+                "UPDATE sprints SET status = 'completed', updated_at = now() "
+                "WHERE status = 'active' AND sprint_number <> %s RETURNING sprint_number",
+                (n,),
+            ).fetchall()
+            if completed:
+                log.info("sprint %s activated; auto-completed %s", n, [r["sprint_number"] for r in completed])
+            # Activation opens the window: chain to the previous sprint's end, or now.
+            if row["start_date"] is None:
+                prev = _adjacent_sprint(conn, n, "prev")
+                start = prev["end_date"] if prev and prev["end_date"] else datetime.now(timezone.utc)
+                row = dict(conn.execute(
+                    "UPDATE sprints SET start_date = %s, updated_at = now() "
+                    "WHERE sprint_number = %s RETURNING *",
+                    (start, n),
+                ).fetchone())
+        _enforce_window(conn, row)
         conn.commit()
-    return dict(row)
+    return row
+
+
+def _adjacent_sprint(conn, sprint_number: int, direction: str) -> dict[str, Any] | None:
+    if direction == "prev":
+        row = conn.execute(
+            "SELECT sprint_number, start_date, end_date FROM sprints "
+            "WHERE sprint_number < %s ORDER BY sprint_number DESC LIMIT 1",
+            (sprint_number,),
+        ).fetchone()
+    else:
+        row = conn.execute(
+            "SELECT sprint_number, start_date, end_date FROM sprints "
+            "WHERE sprint_number > %s ORDER BY sprint_number LIMIT 1",
+            (sprint_number,),
+        ).fetchone()
+    return dict(row) if row else None
+
+
+def _enforce_window(conn, row: dict[str, Any]) -> None:
+    """Enforce the contiguous [start, end) window invariant on a sprint row.
+
+    A sprint's start must equal the previous sprint's end (backfilled when the
+    previous end is unset) and its end must equal the next sprint's start, so
+    windows tile time without overlap or gaps. Non-contiguous writes are refused.
+    """
+    n = row["sprint_number"]
+    start, end = row["start_date"], row["end_date"]
+    if start is not None and end is not None and end <= start:
+        raise ValueError(f"sprint {n}: end_date {end} must be after start_date {start}")
+    if start is not None:
+        prev = _adjacent_sprint(conn, n, "prev")
+        if prev is not None:
+            if prev["end_date"] is None:
+                conn.execute(
+                    "UPDATE sprints SET end_date = %s, updated_at = now() WHERE sprint_number = %s",
+                    (start, prev["sprint_number"]),
+                )
+                log.info("sprint %s: backfilled sprint %s end_date = %s (contiguity)", n, prev["sprint_number"], start)
+            elif prev["end_date"] != start:
+                raise ValueError(
+                    f"sprint {n}: start_date {start} is not contiguous with sprint "
+                    f"{prev['sprint_number']} end_date {prev['end_date']} — windows must tile without overlap or gaps"
+                )
+    if end is not None:
+        nxt = _adjacent_sprint(conn, n, "next")
+        if nxt is not None and nxt["start_date"] is not None and nxt["start_date"] != end:
+            raise ValueError(
+                f"sprint {n}: end_date {end} is not contiguous with sprint "
+                f"{nxt['sprint_number']} start_date {nxt['start_date']} — windows must tile without overlap or gaps"
+            )
 
 
 def get_sprint(sprint_number: int) -> dict[str, Any] | None:
@@ -149,17 +220,39 @@ def get_sprint_with_items(sprint_number: int) -> dict[str, Any] | None:
 
 
 def get_current_sprint() -> dict[str, Any] | None:
+    """The sprint whose [start_date, end_date) window contains now().
+
+    Falls back to the highest-numbered active sprint (covers unbounded windows),
+    then the highest-numbered sprint overall; logs when a fallback is used.
+    """
     with db.get_pool().connection() as conn:
         row = conn.execute(
             """SELECT * FROM sprints
-                WHERE status = 'active'
+                WHERE status = 'active' AND start_date IS NOT NULL
+                  AND start_date <= now() AND (end_date IS NULL OR end_date > now())
                 ORDER BY sprint_number DESC LIMIT 1"""
         ).fetchone()
-        if not row:
-            row = conn.execute(
-                "SELECT * FROM sprints ORDER BY sprint_number DESC LIMIT 1"
-            ).fetchone()
-        return dict(row) if row else None
+        if row:
+            return dict(row)
+        row = conn.execute(
+            "SELECT * FROM sprints WHERE status = 'active' ORDER BY sprint_number DESC LIMIT 1"
+        ).fetchone()
+        if row:
+            log.info(
+                "get_current_sprint: no active window contains now(); "
+                "falling back to highest active sprint %s", row["sprint_number"],
+            )
+            return dict(row)
+        row = conn.execute(
+            "SELECT * FROM sprints ORDER BY sprint_number DESC LIMIT 1"
+        ).fetchone()
+        if row:
+            log.info(
+                "get_current_sprint: no active sprint; "
+                "falling back to highest-numbered sprint %s", row["sprint_number"],
+            )
+            return dict(row)
+        return None
 
 
 def list_sprints() -> list[dict[str, Any]]:
@@ -182,7 +275,7 @@ def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]
         ).fetchone()
         if not sprint:
             conn.execute(
-                "INSERT INTO sprints (sprint_number, title) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                "INSERT INTO sprints (sprint_number, title, status) VALUES (%s, %s, 'planned') ON CONFLICT DO NOTHING",
                 (sprint_number, f"Sprint {sprint_number}"),
             )
 
@@ -445,8 +538,8 @@ def seed_items(batch: SprintSeedBatch) -> dict[str, Any]:
         ).fetchone()
         if not sprint:
             conn.execute(
-                """INSERT INTO sprints (sprint_number, title, start_date, end_date, capacity_days, goals)
-                   VALUES (%s, %s, %s::timestamptz, %s::timestamptz, %s, %s)""",
+                """INSERT INTO sprints (sprint_number, title, status, start_date, end_date, capacity_days, goals)
+                   VALUES (%s, %s, 'planned', %s::timestamptz, %s::timestamptz, %s, %s)""",
                 (
                     batch.sprint_number,
                     batch.title or f"Sprint {batch.sprint_number}",
@@ -690,6 +783,115 @@ def render_markdown(sprint_number: int, repo: str = "covasant/Aura") -> str:
             md.append(f"| [#{num}](https://github.com/{it['repo']}/issues/{num}) | {title} | {owner} | {pts} | {origin} | {evidence_str} |")
 
     return "\n".join(md) + "\n"
+
+
+def render_marp(sprint_number: int, repo: str = "covasant/Aura") -> str:
+    """Sprint close-out deck in Marp markdown (slide separators are `---`)."""
+    summary = get_summary(sprint_number)
+    sprint = summary["sprint"]
+    stages = summary["stages"]
+    origins = summary["origins"]
+    by_owner = summary["by_owner"]
+    totals = summary["totals"]
+
+    items = list_items(sprint_number, limit=2000)
+    carry = [i for i in items if i.get("stage") not in ("2", "2b")]
+    delivered_by_origin = {o: 0 for o in ORIGINS}
+    for i in items:
+        if i.get("stage") in ("2", "2b") and i.get("origin") in delivered_by_origin:
+            delivered_by_origin[i["origin"]] += 1
+
+    def _dt(v):
+        if not v:
+            return "—"
+        try:
+            return datetime.fromisoformat(str(v).replace("Z", "+00:00")).strftime("%Y-%m-%d %H:%M UTC")
+        except ValueError:
+            return str(v)
+
+    def _slide(*lines: str) -> str:
+        return "\n".join(lines)
+
+    theme = sprint.get("theme") or ""
+    goals = sprint.get("goals") or []
+    committed = origins.get("committed", {"count": 0, "points": 0})
+    comm_delivered = delivered_by_origin["committed"]
+    pct = round(totals["closed_points"] / totals["total_points"] * 100) if totals["total_points"] else 0
+    now_str = datetime.now(timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+
+    slides = [
+        "---\nmarp: true\ntheme: default\npaginate: true\n",
+        _slide(
+            f"# Sprint {sprint_number} Close",
+            "",
+            f"## {sprint['title']}",
+            "",
+            f"{theme}",
+            "",
+            f"**{_dt(sprint.get('start_date'))} → {_dt(sprint.get('end_date'))}** · status: `{sprint.get('status')}`",
+            "",
+            f"*Generated {now_str} from Partyline Lakebase*",
+        ),
+    ]
+
+    if goals:
+        lines = ["## Sprint goals", ""]
+        for g in goals:
+            if isinstance(g, dict):
+                line = f"- **[{g.get('status', 'planned')}]** {g.get('title', '')}"
+                if g.get("owner"):
+                    line += f" — {g['owner']}"
+                if g.get("linked_issues"):
+                    line += f" ({', '.join('#' + str(i) for i in g['linked_issues'])})"
+            else:
+                line = f"- {g}"
+            lines.append(line)
+        slides.append(_slide(*lines))
+
+    slides.append(_slide(
+        "## Velocity vs plan", "",
+        "| Metric | Issues | Points |", "|---|---:|---:|",
+        f"| Board total | {totals['total_issues']} | {totals['total_points']} |",
+        f"| Closed | {totals['closed_issues']} | {totals['closed_points']} |",
+        f"| Open | {totals['open_issues']} | {totals['open_points']} |",
+        "",
+        f"**Points delivered: {pct}%** · committed plan delivered: "
+        f"{comm_delivered}/{committed['count']} issues",
+    ))
+
+    funnel = ["## Stage funnel", "", "| Stage | Issues | Points |", "|---|---:|---:|"]
+    for s in STAGES:
+        funnel.append(f"| {s} | {stages[s]['count']} | {stages[s]['points']} |")
+    slides.append(_slide(*funnel))
+
+    slides.append(_slide(
+        "## Work by origin", "",
+        "| Origin | On board | Delivered | Points |", "|---|---:|---:|---:|",
+        f"| Committed (planned) | {origins['committed']['count']} | {delivered_by_origin['committed']} | {origins['committed']['points']} |",
+        f"| Spillover (carried) | {origins['spillover']['count']} | {delivered_by_origin['spillover']} | {origins['spillover']['points']} |",
+        f"| Touched (discovered) | {origins['touched']['count']} | {delivered_by_origin['touched']} | {origins['touched']['points']} |",
+    ))
+
+    owners = ["## Delivery by owner", "", "| Owner | Issues | Points |", "|---|---:|---:|"]
+    for own, stats in sorted(by_owner.items(), key=lambda kv: (-kv[1]["points"], kv[0]))[:12]:
+        owners.append(f"| {own} | {stats['issues']} | {stats['points']} |")
+    slides.append(_slide(*owners))
+
+    carry_lines = [f"## Carry-over → sprint {sprint_number + 1}", ""]
+    if carry:
+        carry_lines += ["| Issue | Stage | Pts | Owner | Title |", "|---|---|---:|---|---|"]
+        for i in sorted(carry, key=lambda r: (r.get("repo") or "", r.get("issue_number") or 0))[:30]:
+            carry_lines.append(
+                f"| #{i['issue_number']} | {i.get('stage', '')} | {i.get('points', 0)} "
+                f"| {i.get('owner') or '—'} | {(i.get('title') or '')[:60]} |"
+            )
+        if len(carry) > 30:
+            carry_lines.append(f"| … | | | | *{len(carry) - 30} more* |")
+    else:
+        carry_lines.append("*Nothing left on the board — clean close.*")
+    slides.append(_slide(*carry_lines))
+
+    return "\n\n---\n\n".join(slides) + "\n"
 
 
 def reconcile(sprint_number: int) -> dict[str, Any]:

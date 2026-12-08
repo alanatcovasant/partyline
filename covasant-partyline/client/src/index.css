@@ -1056,6 +1056,12 @@ ul { list-style: none; margin: 0; padding: 0; }
   border: 1px solid rgba(16, 185, 129, 0.3);
 }
 
+.status-pill-closed {
+  background: rgba(148, 163, 184, 0.12);
+  color: #94a3b8;
+  border: 1px solid rgba(148, 163, 184, 0.3);
+}
+
 .sprint-actions {
   display: flex;
   align-items: center;
