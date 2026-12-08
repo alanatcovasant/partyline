@@ -16,6 +16,7 @@ from __future__ import annotations
 import difflib
 import json
 import logging
+import re
 import threading
 import time
 from datetime import datetime, timezone
@@ -718,7 +719,39 @@ _MIGRATIONS = [
     "CREATE INDEX IF NOT EXISTS idx_event_subs_active ON event_subscriptions (event_type, expires_at) WHERE status = 'active'",
     "CREATE INDEX IF NOT EXISTS idx_event_subs_agent ON event_subscriptions (agent_id, status)",
     "ALTER TABLE claims ADD COLUMN IF NOT EXISTS expiry_notified_at TIMESTAMPTZ",
+    # Sprint-item GitHub refresh queue (#44): signals (claims, releases, sprint events,
+    # issue mentions) enqueue (sprint, repo, issue) refs idempotently; a periodic
+    # `sprint refresh` drains them by pushing gh snapshots to github-sync.
+    """CREATE TABLE IF NOT EXISTS sprint_refresh_queue (
+           sprint_number INTEGER NOT NULL,
+           repo          TEXT NOT NULL,
+           issue_number  INTEGER NOT NULL,
+           enqueued_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+           refreshed_at  TIMESTAMPTZ,
+           PRIMARY KEY (sprint_number, repo, issue_number)
+       )""",
+    """CREATE INDEX IF NOT EXISTS idx_sprint_refresh_pending
+           ON sprint_refresh_queue (enqueued_at) WHERE refreshed_at IS NULL""",
 ]
+
+
+def enqueue_sprint_refresh(conn, repo: str, issue_number: int) -> None:
+    """Idempotently queue a (repo, issue) for GitHub re-sync on every sprint board
+    that carries it. No-op when the item is on no board."""
+    conn.execute(
+        """INSERT INTO sprint_refresh_queue (sprint_number, repo, issue_number)
+             SELECT DISTINCT sprint_number, repo, issue_number FROM sprint_items
+              WHERE lower(repo) = lower(%s) AND issue_number = %s
+           ON CONFLICT DO NOTHING""",
+        (repo, issue_number),
+    )
+
+
+def enqueue_sprint_refresh_path(conn, resource_path: str) -> None:
+    """Enqueue from a claim/message work-item URI like ``issue:owner/repo#123``."""
+    m = re.search(r"([\w.-]+/[\w.-]+)#(\d+)\s*$", resource_path or "")
+    if m:
+        enqueue_sprint_refresh(conn, m.group(1), int(m.group(2)))
 
 
 def init_schema() -> None:
@@ -1351,6 +1384,9 @@ def post_message(
             ),
         ).fetchone()
         _heartbeat(conn, agent_id)
+        # Sprint board refs mentioned in the message get queued for GitHub re-sync (#44).
+        for _m in re.finditer(r"([\w.-]+/[\w.-]+)#(\d+)", f"{summary or ''} {payload or ''}"):
+            enqueue_sprint_refresh(conn, _m.group(1), int(_m.group(2)))
         # Postgres NOTIFY has an 8000-byte payload limit; truncate the message
         # body so we never hit it (the full text is always in the DB row).
         notify_payload = payload[:7000] if payload and len(payload) > 7000 else payload
@@ -1598,6 +1634,8 @@ def claim_targets(
                     (agent_id, repo, branch, path, rtype, claim_scope, reason, ttl_seconds),
                 ).fetchone()
             )
+            if rtype == "issue":
+                enqueue_sprint_refresh_path(conn, path)
         _heartbeat(conn, agent_id)
         conn.commit()
     log.info("claim_targets ACQUIRED agent_id=%s targets=%s", agent_id, [t[0] for t in targets])
@@ -1646,6 +1684,8 @@ def release_resource(agent_id: str, repo: str | None, branch: str | None, resour
                 RETURNING id, repo, resource_path""",
             (resource_path, agent_id),
         ).fetchone()
+        if row is not None:
+            enqueue_sprint_refresh_path(conn, row["resource_path"])
         conn.commit()
     released = row is not None
     log.info("release_resource agent_id=%s resource=%s released=%s", agent_id, resource_path, released)

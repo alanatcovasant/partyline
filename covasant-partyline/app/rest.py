@@ -197,6 +197,11 @@ async def sprint_current() -> dict:
     return row
 
 
+@router.get("/sprint/refresh-queue")
+async def sprint_refresh_queue_list(pending: bool = True, limit: int = Query(500, ge=1, le=5000)) -> list[dict]:
+    return await run_in_threadpool(sprint.list_refresh_queue, pending, limit)
+
+
 @router.get("/sprint/{sprint_number}")
 async def sprint_get(sprint_number: int) -> dict:
     row = await run_in_threadpool(sprint.get_sprint, sprint_number)
@@ -271,6 +276,11 @@ async def sprint_render(sprint_number: int, repo: str = "covasant/Aura", format:
         return Response(content=content, media_type="text/markdown")
     except LookupError as exc:
         raise HTTPException(404, str(exc))
+
+
+@router.post("/sprint/{sprint_number}/github-sync")
+async def sprint_github_sync(sprint_number: int, body: sprint.SprintGitHubSync) -> dict:
+    return await run_in_threadpool(sprint.github_sync, sprint_number, body)
 
 
 @router.post("/sprint/{sprint_number}/reconcile")

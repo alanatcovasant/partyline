@@ -1,0 +1,92 @@
+# Reusable GitHub Actions workflow: re-sync Partyline sprint boards from GitHub (#44).
+#
+# Drains the sprint_refresh_queue (claims, releases, sprint events, and issue
+# mentions enqueue refs automatically) and optionally sweeps the whole board,
+# pushing gh-observed state/labels/assignees/merged-PRs to github-sync so the
+# Sprint tab reflects GitHub even when agents forget to dual-write.
+#
+# Call from another repo (e.g. covasant/Aura) on a cron:
+#
+#   jobs:
+#     partyline-refresh:
+#       uses: alanatcovasant/partyline/.github/workflows/partyline-sprint-refresh.yml@develop
+#       secrets:
+#         DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+#         DATABRICKS_CLIENT_ID: ${{ secrets.PARTYLINE_SP_CLIENT_ID }}
+#         DATABRICKS_CLIENT_SECRET: ${{ secrets.PARTYLINE_SP_CLIENT_SECRET }}
+#         PARTYLINE_APP_URL: ${{ secrets.PARTYLINE_APP_URL }}
+#
+# Secrets are the same Partyline SP set partyline-emit.yml already uses.
+# gh reads the repo with the caller's GITHUB_TOKEN (github.token) — private
+# repos need issues:read (default GITHUB_TOKEN already has it in-repo).
+
+name: Partyline Sprint Refresh
+
+on:
+  workflow_call:
+    inputs:
+      sweep:
+        description: "Sweep every board item (--all) instead of only queued refs"
+        required: false
+        default: "false"
+        type: string
+      sprint:
+        description: "Restrict to one sprint number (default: all pending refs / current sprint for sweep)"
+        required: false
+        default: ""
+        type: string
+    secrets:
+      DATABRICKS_HOST:
+        required: true
+      DATABRICKS_CLIENT_ID:
+        required: true
+      DATABRICKS_CLIENT_SECRET:
+        required: true
+      PARTYLINE_APP_URL:
+        required: true
+
+jobs:
+  refresh:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Mint Databricks SP OAuth token
+        env:
+          DATABRICKS_HOST: ${{ secrets.DATABRICKS_HOST }}
+          DATABRICKS_CLIENT_ID: ${{ secrets.DATABRICKS_CLIENT_ID }}
+          DATABRICKS_CLIENT_SECRET: ${{ secrets.DATABRICKS_CLIENT_SECRET }}
+        run: |
+          python3 - <<'PY'
+          import base64, json, os, urllib.parse, urllib.request
+          host = os.environ["DATABRICKS_HOST"].rstrip("/")
+          basic = base64.b64encode(f"{os.environ['DATABRICKS_CLIENT_ID']}:{os.environ['DATABRICKS_CLIENT_SECRET']}".encode()).decode()
+          req = urllib.request.Request(
+              f"{host}/oidc/v1/token",
+              data=urllib.parse.urlencode({"grant_type": "client_credentials", "scope": "all-apis"}).encode(),
+              headers={"Authorization": f"Basic {basic}", "Content-Type": "application/x-www-form-urlencoded"},
+              method="POST")
+          with urllib.request.urlopen(req, timeout=20) as r:
+              token = json.loads(r.read())["access_token"]
+          with open(os.environ["GITHUB_ENV"], "a") as f:
+              f.write(f"PARTYLINE_TOKEN={token}\n")
+          PY
+
+      - name: Install Partyline client
+        env:
+          PARTYLINE_APP_URL: ${{ secrets.PARTYLINE_APP_URL }}
+        run: |
+          WHEEL=$(curl -fsSL -H "Authorization: Bearer $PARTYLINE_TOKEN" "$PARTYLINE_APP_URL/partyline-client-latest.txt")
+          curl -fsSL -H "Authorization: Bearer $PARTYLINE_TOKEN" "$PARTYLINE_APP_URL/$WHEEL" -o "/tmp/$WHEEL"
+          pip install --quiet "/tmp/$WHEEL"
+
+      - name: Refresh sprint items from GitHub
+        env:
+          PARTYLINE_URL: ${{ secrets.PARTYLINE_APP_URL }}
+          SWEEP: ${{ inputs.sweep }}
+          SPRINT_ARG: ${{ inputs.sprint }}
+        run: |
+          ARGS=""
+          [ "$SWEEP" = "true" ] && ARGS="$ARGS --all"
+          [ -n "$SPRINT_ARG" ] && ARGS="$ARGS --sprint $SPRINT_ARG"
+          partyline sprint refresh $ARGS

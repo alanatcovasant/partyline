@@ -142,6 +142,47 @@ def _print_sprint(res: dict) -> None:
         print(f"  Metadata: {json.dumps(sp['metadata'])}")
 
 
+def _gh_snapshot(gh, repo: str, num: int) -> dict | None:
+    """One issue's GitHub state for a github-sync snapshot."""
+    rc, out, err = gh.run(["issue", "view", str(num), "-R", repo,
+                           "--json", "number,state,labels,assignees,title"])
+    if rc != 0:
+        print(f"partyline: gh issue view {repo}#{num} failed: {err.strip() or out.strip()}", file=sys.stderr)
+        return None
+    try:
+        i = json.loads(out)
+    except ValueError:
+        return None
+    labels = [lb["name"] for lb in i.get("labels") or []]
+    pts = next((int(m.group(1)) for lb in labels if (m := re.match(r"sp-(\d+)$", lb))), None)
+    return {
+        "repo": repo,
+        "issue_number": num,
+        "gh_state": (i.get("state") or "").lower(),
+        "assignees": [a["login"] for a in i.get("assignees") or []],
+        "labels": labels,
+        "merged_prs": _merged_prs(gh, repo, num),
+        "points": pts,
+    }
+
+
+def _merged_prs(gh, repo: str, num: int) -> list[int]:
+    rc, out, _ = gh.run(["api", f"repos/{repo}/issues/{num}/timeline", "-f", "per_page=100"])
+    if rc != 0:
+        return []
+    try:
+        events = json.loads(out)
+    except ValueError:
+        return []
+    prs = set()
+    for e in events:
+        src = (e.get("source") or {}).get("issue") or {}
+        pr = src.get("pull_request") or {}
+        if e.get("event") == "cross-referenced" and pr.get("merged_at") and isinstance(src.get("number"), int):
+            prs.add(src["number"])
+    return sorted(prs)
+
+
 def _sprint_body(cur: dict, **overrides) -> dict:
     """Build a POST /api/sprint upsert body preserving the existing sprint's fields."""
     body = {
@@ -318,6 +359,44 @@ def command(args: argparse.Namespace) -> None:
                 pass
         return
 
+    if args.action == "refresh":
+        # Drain the refresh queue (default) or sweep every board item (--all) by
+        # pushing GitHub snapshots through github-sync (#44).
+        refs: list[dict] = []
+        if args.all:
+            sprint_num = args.sprint
+            if not sprint_num:
+                current = cli._request("GET", base_url, "/api/sprint/current")
+                sprint_num = current["sprint_number"]
+            items = cli._request("GET", base_url, f"/api/sprint/{sprint_num}/items?limit=5000")
+            refs = [{"sprint_number": sprint_num, "repo": i["repo"], "issue_number": i["issue_number"]} for i in items]
+        else:
+            pending = cli._request("GET", base_url, "/api/sprint/refresh-queue?pending=true&limit=5000")
+            refs = [p for p in pending if not args.sprint or p["sprint_number"] == args.sprint]
+        if not refs:
+            print("partyline: nothing to refresh")
+            return
+
+        from collections import defaultdict
+        from . import ghclaim
+
+        gh = ghclaim.Gh()
+        groups: dict[tuple[int, str], list[int]] = defaultdict(list)
+        for r in refs:
+            groups[(r["sprint_number"], r["repo"])].append(r["issue_number"])
+
+        totals = {"applied": 0, "skipped": 0, "fetched": 0, "fetch_failed": 0}
+        for (snum, repo), nums in groups.items():
+            snaps = [s for n in sorted(set(nums)) if (s := _gh_snapshot(gh, repo, n))]
+            totals["fetched"] += len(snaps)
+            totals["fetch_failed"] += len(set(nums)) - len(snaps)
+            if snaps:
+                res = cli._request("POST", base_url, f"/api/sprint/{snum}/github-sync", {"items": snaps})
+                totals["applied"] += res.get("applied", 0)
+                totals["skipped"] += res.get("skipped", 0)
+        print(json.dumps({"refs": len(refs), **totals}, indent=2))
+        return
+
     if args.action == "reconcile":
         sprint_num = args.sprint
         if not sprint_num:
@@ -400,6 +479,11 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     s_ren.add_argument("--format", choices=["markdown", "marp"], default="markdown",
                        help="Output format: tracking markdown or Marp close-out deck")
     s_ren.add_argument("--output", "-o", help="Output file path (default: stdout)")
+
+    # refresh
+    s_ref = sp.add_parser("refresh", help="Re-sync sprint items from GitHub (drains the refresh queue)")
+    s_ref.add_argument("--sprint", type=int, help="Restrict to one sprint (default: all pending refs)")
+    s_ref.add_argument("--all", action="store_true", help="Sweep every board item, not just queued refs")
 
     # reconcile
     s_rec = sp.add_parser("reconcile", help="Audit sprint state against events and build stamps")
