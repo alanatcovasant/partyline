@@ -12,6 +12,10 @@
       "type": "string",
       "description": "Default agent ID for this clone. Overridden per-process by PARTYLINE_AGENT_ID env var."
     },
+    "repo": {
+      "type": "string",
+      "description": "GitHub owner/repo slug for this clone (e.g. covasant/Aura). Keys the work-queue scope for work next; written by partyline init from the origin remote. Overridden by --repo or PARTYLINE_REPO."
+    },
     "databricksProfile": {
       "type": "string",
       "default": "dev-eastus2",

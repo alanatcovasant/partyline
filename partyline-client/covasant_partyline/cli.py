@@ -985,7 +985,7 @@ def build_parser() -> argparse.ArgumentParser:
         "init", help="Once per clone: write .partyline/config.json with the next free agent id"
     )
     sp.add_argument("--owner", help="Override the remembered owner")
-    sp.add_argument("--repo", help="Override the repo name (default: git root directory name)")
+    sp.add_argument("--repo", help="Queue repo slug (default: origin remote slug, else directory name)")
     sp.add_argument("--force", action="store_true", help="Reassign even if an agentId is already set")
     sp.set_defaults(func=_setup.cmd_init)
     return p
