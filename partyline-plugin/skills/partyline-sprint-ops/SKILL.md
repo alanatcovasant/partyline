@@ -40,6 +40,19 @@ Requires the Partyline client (`using-partyline` skill for registration, claims,
 5. **Sprint close:** `partyline sprint reconcile --sprint <N>` audits ledger state against
    deploy stamps and evidence comments. `partyline sprint render <N> -o <path>` regenerates
    the tracking markdown — never hand-edit it on feature branches.
+   `partyline sprint render <N> --format marp` produces the close-out slide deck
+   (title, goals, velocity vs plan, stage funnel, origins, owners, carry-over).
+6. **Sprint boundaries:** `partyline sprint activate <N>` flips the active sprint —
+   it auto-completes every other active sprint and opens N's window at the previous
+   sprint's end (or now). `partyline sprint close <N>` marks a sprint `completed`.
+   Windows are contiguous `[start, end)` datetimes: a sprint's start must equal the
+   previous sprint's end (auto-backfilled when unset) and its end must equal the
+   next sprint's start — non-contiguous writes are refused (409). `sprint current`
+   resolves the active sprint whose window contains now; without a matching window
+   it falls back to the highest-numbered active sprint.
+7. **Goals:** `partyline sprint goals --sprint <N>` lists them;
+   `partyline sprint goals --sprint <N> --file goals.json` replaces the set
+   (`[{title, owner, status, linked_issues}]`).
 
 ## What makes an item pullable
 
@@ -95,8 +108,14 @@ Quote committed closure for plan delivery; a total including `touched` understat
 
 ## Gotchas
 
-- **`sprint current` = highest-numbered *active* sprint.** Creating a test sprint as
-  `active` hijacks it for the whole fleet — create fixtures `completed` first.
+- **`sprint current` = the active sprint whose `[start,end)` window contains now()**
+  (fallback: highest-numbered active). Only one sprint can be `active` at a time —
+  activating one auto-completes the rest, so create fixtures `planned`/`completed`.
+- **Sprint windows must tile.** Write sprint N+1 with `start_date` = N's `end_date`
+  (or leave N's end unset — it's auto-filled). Overlaps and gaps are refused (409).
+- **Implicit sprint rows are `planned`.** `record-event`/`seed` on a not-yet-created
+  sprint number make it `planned`, never `active` — a stray event can't hijack the
+  fleet's queue; activate explicitly when the sprint is real.
 - **No delete for `sprint_items`.** An errant enroll is permanent — use `zz/` repos and
   far-future sprint numbers for tests.
 - **`work next` needs a registered seat** (`--agent-id` or `.partyline/config.json`);
