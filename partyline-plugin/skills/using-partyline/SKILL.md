@@ -118,6 +118,11 @@ emitted nothing, byte-identical to an empty inbox.
 Do this once, in order, before posting or claiming (CLI shown; MCP tool in parens):
 
 1. **`partyline register <id> --owner <o> --repo <r> --branch <b> --workdir .`**
+   — `--repo` is optional: repo resolves flag → `PARTYLINE_REPO` → config `repo` →
+   origin-remote slug → directory name. `.partyline/config.json` should carry
+   `"repo": "owner/repo"` (the GitHub slug — `init` writes it from the remote); it keys
+   the work-queue scope for `work next`, so a directory name like `auraa_2` silently
+   points the seat at a queue that does not exist.
    (`register_agent`) — presence, refreshed on every later call, **and** a claim on the
    directory you're working. If a workdir is refused you still register — read the named
    holder and pick a different subtree or ask them. Optionally pass `--harness` /

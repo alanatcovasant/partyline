@@ -57,6 +57,13 @@ A sprint-scoped pull hands out an item only when **all** of these hold:
 If `work next` returns 404 "nothing ready", check `partyline queue audit --repo <r>` for
 untriaged/excluded/missing items before concluding the sprint is done.
 
+**Which queue does `work next` search?** The agent's registered `repo` — set at
+`register`/`init`, resolved flag → `PARTYLINE_REPO` → config `repo` → origin-remote slug →
+directory name. A seat registered under a clone-dir name (`auraa_2`, `wt-*`) searches a
+queue that does not exist and 404s even when work is ready — fix durably by adding
+`"repo": "owner/repo"` to `.partyline/config.json` (client ≥0.1.34), or override per-pull:
+`partyline work next --queue Aura` (a bare name matches the repo half of `owner/repo`).
+
 ## Reporting — read the origins, not just the total
 
 `partyline sprint summary --sprint <N>` and `sprint items` roll up **enrolled items only**,

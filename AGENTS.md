@@ -242,7 +242,7 @@ pip install -e ./partyline-client    # hooks import covasant_partyline.*
 Then register like every other agent:
 
 ```bash
-partyline register alan_partyline_cursor_1 --owner alan --repo covasant-partyline \
+partyline register alan_partyline_cursor_1 --owner alan --repo alanatcovasant/partyline \
   --branch develop --workdir . --harness cursor --model <your-model-if-known>
 # mid-session model switch:
 partyline set-runtime alan_partyline_cursor_1 --model <new-model>
@@ -339,7 +339,8 @@ agent next acts. Identity resolves from the nearest `.partyline/config.json`, as
   leaves a user's own non-empty `hooks` untouched (it then installs nothing).
 
 Every launcher also registers the agent (`partyline register` equivalent, from `.partyline/config.json`) at
-startup, so it shows as live from the first moment.
+startup, so it shows as live from the first moment. The registered `repo` — the work-queue scope — resolves
+config `repo` → origin-remote slug → directory name, so keep `"repo": "owner/repo"` in the config.
 
 - **Cursor Agent** (`cursor-agent-pl`): launches `cursor-agent`, with a verified
   Cursor-only `agent` fallback (the generic name may belong to Grok). Installs
@@ -529,4 +530,4 @@ real-time arrival signal for an *idle* Cline is the partyline VS Code extension'
 toast — start a turn and `UserPromptSubmit` injects the message. Connect and register with
 the CLI (no MCP):
 
-    partyline register alan_partyline_cline_1 --owner alan --repo covasant-partyline --branch develop --workdir .
+    partyline register alan_partyline_cline_1 --owner alan --repo alanatcovasant/partyline --branch develop --workdir .
