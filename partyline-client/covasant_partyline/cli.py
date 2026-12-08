@@ -131,7 +131,7 @@ def cmd_register(a: argparse.Namespace) -> None:
             {
                 "agent_id": a.agent_id,
                 "owner": owner,
-                "repo": a.repo,
+                "repo": resolve_repo(a.repo, cfg),
                 "branch": a.branch,
                 "display_name": a.display_name,
                 "harness": a.harness,
@@ -546,6 +546,45 @@ def resolve_owner_metadata(cfg: dict | None = None) -> dict:
     }
 
 
+def remote_repo_slug(root: str | os.PathLike | None = None) -> str | None:
+    """`owner/repo` parsed from the clone's origin remote, or None.
+
+    Handles https (`https://host/owner/repo.git`) and ssh (`git@host:owner/repo`) forms —
+    the last two path segments are the slug either way.
+    """
+    try:
+        out = subprocess.run(
+            ["git", "remote", "get-url", "origin"],
+            cwd=str(root or "."), capture_output=True, text=True, timeout=10,
+        )
+        url = out.stdout.strip() if out.returncode == 0 else ""
+    except (OSError, subprocess.SubprocessError):
+        url = ""
+    url = url.removesuffix(".git").rstrip("/")
+    parts = [p for p in url.replace(":", "/").split("/") if p]
+    return "/".join(parts[-2:]) if len(parts) >= 2 else None
+
+
+def resolve_repo(cli_arg: str | None = None, cfg: dict | None = None,
+                 root: str | os.PathLike | None = None) -> str:
+    """flag → PARTYLINE_REPO → config repo → origin-remote slug → directory name.
+
+    The work queue is keyed on the GitHub `owner/repo` slug, so the directory name is
+    only the last resort — clone dirs are routinely renamed (`auraa_2`, `wt-*`), which
+    silently pointed registrations at queues that do not exist.
+    """
+    if cli_arg:
+        return cli_arg
+    env = os.getenv("PARTYLINE_REPO")
+    if env:
+        return env
+    cfg = _load_config() if cfg is None else cfg
+    if cfg.get("repo"):
+        return cfg["repo"]
+    root = root or os.getcwd()
+    return remote_repo_slug(root) or Path(root).name
+
+
 def resolve_url(cli_arg: str | None = None, cfg: dict | None = None) -> str:
     """flag → PARTYLINE_URL → config url → localhost default.
 
@@ -740,7 +779,7 @@ def build_parser() -> argparse.ArgumentParser:
     sp = sub.add_parser("register", help="Register/refresh an agent")
     sp.add_argument("agent_id")
     sp.add_argument("--owner", help="Human owner (default: PARTYLINE_OWNER, clone config owner, then ~/.partyline/user.json)")
-    sp.add_argument("--repo", required=True)
+    sp.add_argument("--repo", help="Queue repo slug (default: config repo, origin remote, or directory name)")
     sp.add_argument("--branch")
     sp.add_argument("--display-name", dest="display_name")
     sp.add_argument(

@@ -138,6 +138,32 @@ def test_owner_metadata_resolution_merges_clone_and_user_config(monkeypatch):
     assert got["owner_aliases"] == ["legacy"]
 
 
+def test_resolve_repo_order(monkeypatch, tmp_path):
+    # flag > env > config > remote slug > directory name
+    monkeypatch.delenv("PARTYLINE_REPO", raising=False)
+    assert cli.resolve_repo("flag/repo", cfg={"repo": "cfg/repo"}, root=tmp_path) == "flag/repo"
+    monkeypatch.setenv("PARTYLINE_REPO", "env/repo")
+    assert cli.resolve_repo(None, cfg={"repo": "cfg/repo"}, root=tmp_path) == "env/repo"
+    monkeypatch.delenv("PARTYLINE_REPO")
+    assert cli.resolve_repo(None, cfg={"repo": "cfg/repo"}, root=tmp_path) == "cfg/repo"
+    # no config repo, no git remote in tmp_path -> directory name
+    assert cli.resolve_repo(None, cfg={}, root=tmp_path) == tmp_path.name
+
+
+def test_remote_repo_slug_parses_https_and_ssh(monkeypatch, tmp_path):
+    import subprocess
+
+    def fake_run(url):
+        return lambda *a, **k: type("R", (), {"returncode": 0, "stdout": url + "\n"})()
+
+    monkeypatch.setattr(subprocess, "run", fake_run("https://github.com/covasant/Aura.git"))
+    assert cli.remote_repo_slug(tmp_path) == "covasant/Aura"
+    monkeypatch.setattr(subprocess, "run", fake_run("git@github.com:covasant/Aura.git"))
+    assert cli.remote_repo_slug(tmp_path) == "covasant/Aura"
+    monkeypatch.setattr(subprocess, "run", fake_run(""))
+    assert cli.remote_repo_slug(tmp_path) is None
+
+
 def test_register_posts_resolved_human_metadata(monkeypatch):
     cfg = {"owner": "alanatcovasant", "ownerEmail": "alan@example.com", "ownerAliases": ["alan"]}
     monkeypatch.setattr(cli, "_load_config", lambda: cfg)

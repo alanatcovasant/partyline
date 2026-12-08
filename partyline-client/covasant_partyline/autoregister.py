@@ -42,7 +42,7 @@ def register_self(harness: str) -> str | None:
     body = {
         "agent_id": agent_id,
         "owner": owner,
-        "repo": Path(root).name,
+        "repo": cli.resolve_repo(cfg=cfg, root=root),
         "branch": _git("rev-parse", "--abbrev-ref", "HEAD") or None,
         "harness": harness,
         **cli.resolve_owner_metadata(cfg),
