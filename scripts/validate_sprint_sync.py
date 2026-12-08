@@ -124,8 +124,8 @@ def main() -> int:
     check("github-sync applied + lifted to 1a",
           st == 200 and r.get("applied") == 1 and it.get("stage") == "1a",
           f"applied={r.get('applied')} stage={it.get('stage')}")
-    check("snapshot filled owner/prs/points",
-          it.get("owner") == "validator-bot" and 42 in (it.get("prs") or []) and it.get("points") == 5,
+    check("snapshot filled prs/points, kept event-set owner",
+          it.get("owner") == "validate_sync_1" and 42 in (it.get("prs") or []) and it.get("points") == 5,
           f"owner={it.get('owner')} prs={it.get('prs')} pts={it.get('points')}")
     n = pending_refs(token, f"{REPO}#{ISSUE}")
     check("queue row marked refreshed", n == 0, f"pending={n}")

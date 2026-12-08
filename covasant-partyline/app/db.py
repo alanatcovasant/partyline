@@ -722,36 +722,74 @@ _MIGRATIONS = [
     # Sprint-item GitHub refresh queue (#44): signals (claims, releases, sprint events,
     # issue mentions) enqueue (sprint, repo, issue) refs idempotently; a periodic
     # `sprint refresh` drains them by pushing gh snapshots to github-sync.
+    # The live table predates this migration (deployed from an unmerged branch) with a
+    # richer shape — converge on the union: keep its columns, ALTERs no-op there and
+    # upgrade any divergent dev tables.
     """CREATE TABLE IF NOT EXISTS sprint_refresh_queue (
+           id            BIGSERIAL PRIMARY KEY,
            sprint_number INTEGER NOT NULL,
            repo          TEXT NOT NULL,
            issue_number  INTEGER NOT NULL,
-           enqueued_at   TIMESTAMPTZ NOT NULL DEFAULT now(),
+           reason        TEXT NOT NULL DEFAULT 'signal',
+           source        TEXT,
+           requested_by  TEXT,
+           requested_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+           state         TEXT NOT NULL DEFAULT 'pending',
+           attempts      INTEGER NOT NULL DEFAULT 0,
+           last_attempt_at TIMESTAMPTZ,
+           last_error    TEXT,
            refreshed_at  TIMESTAMPTZ,
-           PRIMARY KEY (sprint_number, repo, issue_number)
+           UNIQUE (sprint_number, repo, issue_number)
        )""",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS reason TEXT NOT NULL DEFAULT 'signal'",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS source TEXT",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS requested_by TEXT",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS requested_at TIMESTAMPTZ NOT NULL DEFAULT now()",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS state TEXT NOT NULL DEFAULT 'pending'",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS attempts INTEGER NOT NULL DEFAULT 0",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS last_attempt_at TIMESTAMPTZ",
+    "ALTER TABLE sprint_refresh_queue ADD COLUMN IF NOT EXISTS last_error TEXT",
+    """CREATE UNIQUE INDEX IF NOT EXISTS ux_sprint_refresh_queue_ref
+           ON sprint_refresh_queue (sprint_number, repo, issue_number)""",
     """CREATE INDEX IF NOT EXISTS idx_sprint_refresh_pending
-           ON sprint_refresh_queue (enqueued_at) WHERE refreshed_at IS NULL""",
+           ON sprint_refresh_queue (requested_at) WHERE state = 'pending'""",
 ]
 
 
-def enqueue_sprint_refresh(conn, repo: str, issue_number: int) -> None:
+def enqueue_sprint_refresh(
+    conn,
+    repo: str,
+    issue_number: int,
+    reason: str = "signal",
+    source: str | None = None,
+    requested_by: str | None = None,
+) -> None:
     """Idempotently queue a (repo, issue) for GitHub re-sync on every sprint board
     that carries it. No-op when the item is on no board."""
     conn.execute(
-        """INSERT INTO sprint_refresh_queue (sprint_number, repo, issue_number)
-             SELECT DISTINCT sprint_number, repo, issue_number FROM sprint_items
+        """INSERT INTO sprint_refresh_queue (sprint_number, repo, issue_number, reason, source, requested_by)
+             SELECT DISTINCT sprint_number, repo, issue_number, %s, %s, %s FROM sprint_items
               WHERE lower(repo) = lower(%s) AND issue_number = %s
-           ON CONFLICT DO NOTHING""",
-        (repo, issue_number),
+           ON CONFLICT (sprint_number, repo, issue_number) DO UPDATE
+              SET state = 'pending', requested_at = now(), reason = EXCLUDED.reason,
+                  source = EXCLUDED.source, requested_by = EXCLUDED.requested_by
+            WHERE sprint_refresh_queue.state <> 'pending'""",
+        (reason, source, requested_by, repo, issue_number),
     )
 
 
-def enqueue_sprint_refresh_path(conn, resource_path: str) -> None:
+def enqueue_sprint_refresh_path(
+    conn,
+    resource_path: str,
+    reason: str = "signal",
+    source: str | None = None,
+    requested_by: str | None = None,
+) -> None:
     """Enqueue from a claim/message work-item URI like ``issue:owner/repo#123``."""
     m = re.search(r"([\w.-]+/[\w.-]+)#(\d+)\s*$", resource_path or "")
     if m:
-        enqueue_sprint_refresh(conn, m.group(1), int(m.group(2)))
+        enqueue_sprint_refresh(conn, m.group(1), int(m.group(2)),
+                               reason=reason, source=source, requested_by=requested_by)
 
 
 def init_schema() -> None:
@@ -1386,7 +1424,9 @@ def post_message(
         _heartbeat(conn, agent_id)
         # Sprint board refs mentioned in the message get queued for GitHub re-sync (#44).
         for _m in re.finditer(r"([\w.-]+/[\w.-]+)#(\d+)", f"{summary or ''} {payload or ''}"):
-            enqueue_sprint_refresh(conn, _m.group(1), int(_m.group(2)))
+            enqueue_sprint_refresh(conn, _m.group(1), int(_m.group(2)),
+                                   reason="issue-mentioned", source="message",
+                                   requested_by=agent_id)
         # Postgres NOTIFY has an 8000-byte payload limit; truncate the message
         # body so we never hit it (the full text is always in the DB row).
         notify_payload = payload[:7000] if payload and len(payload) > 7000 else payload
@@ -1635,7 +1675,8 @@ def claim_targets(
                 ).fetchone()
             )
             if rtype == "issue":
-                enqueue_sprint_refresh_path(conn, path)
+                enqueue_sprint_refresh_path(conn, path, reason="issue-claimed",
+                                            source="claim", requested_by=agent_id)
         _heartbeat(conn, agent_id)
         conn.commit()
     log.info("claim_targets ACQUIRED agent_id=%s targets=%s", agent_id, [t[0] for t in targets])
@@ -1685,7 +1726,8 @@ def release_resource(agent_id: str, repo: str | None, branch: str | None, resour
             (resource_path, agent_id),
         ).fetchone()
         if row is not None:
-            enqueue_sprint_refresh_path(conn, row["resource_path"])
+            enqueue_sprint_refresh_path(conn, row["resource_path"], reason="claim-released",
+                                        source="release", requested_by=agent_id)
         conn.commit()
     released = row is not None
     log.info("release_resource agent_id=%s resource=%s released=%s", agent_id, resource_path, released)

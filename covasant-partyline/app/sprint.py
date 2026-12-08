@@ -456,7 +456,9 @@ def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]
                 ),
             )
 
-        db.enqueue_sprint_refresh(conn, event.repo, event.issue_number)
+        db.enqueue_sprint_refresh(conn, event.repo, event.issue_number,
+                                  reason="ledger-event", source="sprint-event",
+                                  requested_by=event.agent_id)
         conn.commit()
 
     from . import events
@@ -578,9 +580,9 @@ def _serialize_item(r: dict[str, Any]) -> dict[str, Any]:
 
 def list_refresh_queue(pending: bool = True, limit: int = 500) -> list[dict[str, Any]]:
     with db.get_pool().connection() as conn:
-        where = "WHERE refreshed_at IS NULL" if pending else ""
+        where = "WHERE state = 'pending'" if pending else ""
         rows = conn.execute(
-            f"SELECT * FROM sprint_refresh_queue {where} ORDER BY enqueued_at LIMIT %s",
+            f"SELECT * FROM sprint_refresh_queue {where} ORDER BY requested_at LIMIT %s",
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
@@ -636,8 +638,11 @@ def github_sync(sprint_number: int, body: SprintGitHubSync) -> dict[str, Any]:
                  json.dumps({"github_synced_at": now}), row["id"]),
             )
             conn.execute(
-                "UPDATE sprint_refresh_queue SET refreshed_at = now() "
-                "WHERE sprint_number = %s AND repo = %s AND issue_number = %s",
+                """UPDATE sprint_refresh_queue
+                      SET refreshed_at = now(), state = 'refreshed',
+                          attempts = attempts + 1, last_attempt_at = now(), last_error = NULL
+                    WHERE sprint_number = %s AND repo = %s AND issue_number = %s
+                      AND state = 'pending'""",
                 (sprint_number, snap.repo, snap.issue_number),
             )
             applied += 1
