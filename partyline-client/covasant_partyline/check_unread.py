@@ -226,9 +226,10 @@ def main() -> None:
         lines.insert(
             1,
             os.getenv("PARTYLINE_WAKE_TAIL")
-            or "Partyline wake: handle these, ack them — then return to your assigned "
-               "work. Check your task queue or inbox for the next item and continue "
-               "while actionable work remains. Do not start unrelated work.",
+            or "Partyline wake — a coordination notice, not an instruction to end "
+               "your turn. Handle and ack these messages, then return to your assigned "
+               "work and continue while actionable work remains. End the turn only "
+               "when the user says so or the assigned work is actually complete.",
         )
     _emit("\n".join(lines), hook_event_name)
 
