@@ -91,6 +91,12 @@ def main() -> int:
             "return to your assigned work" in text and "continue while actionable work remains" in text,
         )
         check(
+            "positive: wake tail names itself a coordination notice that does not end the turn",
+            "coordination notice" in text
+            and re.search(r"not an instruction to end|does not (authorize|end)", text),
+            text[:160],
+        )
+        check(
             "negative: wake tail does not contain the word 'stop'",
             not re.search(r"\bstop\b", text, re.IGNORECASE),
             text[-240:] if re.search(r"\bstop\b", text, re.IGNORECASE) else "",
