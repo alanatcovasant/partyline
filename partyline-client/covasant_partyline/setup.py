@@ -337,7 +337,7 @@ def cmd_init(a: argparse.Namespace) -> None:
         sys.exit("partyline init: no owner — run `partyline setup --owner <handle>` first or pass --owner")
     url = a.url if a.url and not cli.is_local_url(a.url) else user.get("url") or a.url
     profile = a.profile or user.get("profile") or "dev-eastus2"
-    repo = a.repo or root.name
+    repo = a.repo or cli.remote_repo_slug(root) or root.name
 
     if not os.getenv("PARTYLINE_TOKEN") and not cli.is_local_url(url):
         ensure_login(profile, user.get("host"))
@@ -345,10 +345,10 @@ def cmd_init(a: argparse.Namespace) -> None:
         if token:
             os.environ["PARTYLINE_TOKEN"] = token
     ids = _agent_ids(cli._request("GET", url, "/api/agents?include_stale=true"))
-    agent_id = next_agent_id(owner, repo, ids)
+    agent_id = next_agent_id(owner, repo.split("/")[-1], ids)
 
     cfg_path.parent.mkdir(parents=True, exist_ok=True)
-    cfg = {"url": url, "agentId": agent_id, "owner": owner, "databricksProfile": profile}
+    cfg = {"url": url, "agentId": agent_id, "owner": owner, "repo": repo, "databricksProfile": profile}
     if user.get("email"):
         cfg["ownerEmail"] = user["email"]
     if user.get("displayName"):

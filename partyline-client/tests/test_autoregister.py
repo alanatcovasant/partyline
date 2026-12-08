@@ -8,7 +8,7 @@ def posts(monkeypatch, tmp_path):
     sent = []
     monkeypatch.setattr(ar.cli, "_request", lambda method, url, path, body=None: sent.append((method, url, path, body)))
     monkeypatch.setattr(ar.cli, "_mint_token", lambda p: None)
-    monkeypatch.setattr(ar.setup, "_load_user", lambda: {"owner": "alan"})
+    monkeypatch.setattr(ar.cli, "_load_user_config", lambda: {"owner": "alan"})
     monkeypatch.setattr(ar, "_git", lambda *a: str(tmp_path) if a[0] == "rev-parse" and "--show-toplevel" in a else "develop")
     monkeypatch.delenv("PARTYLINE_AGENT_ID", raising=False)
     monkeypatch.delenv("PARTYLINE_URL", raising=False)
@@ -23,6 +23,16 @@ def test_registers_the_configured_agent_with_harness_and_workdir(monkeypatch, po
     assert body["agent_id"] == "alan_repo_1" and body["harness"] == "grok"
     assert body["owner"] == "alan" and body["repo"] == tmp_path.name and body["branch"] == "develop"
     assert body["workdirs"]
+
+
+def test_uses_config_repo_over_directory_name(monkeypatch, posts, tmp_path):
+    # The queue is keyed on the GitHub slug; a config "repo" must win over the clone
+    # dir name (auraa_2, wt-*) or the seat silently searches a queue that does not exist.
+    monkeypatch.setattr(ar.cli, "_load_config",
+                        lambda: {"agentId": "alan_aura_2", "url": "http://localhost:8000",
+                                 "repo": "covasant/Aura"})
+    assert ar.register_self("codex") == "alan_aura_2"
+    assert posts[0][3]["repo"] == "covasant/Aura"
 
 
 def test_does_nothing_without_a_configured_identity(monkeypatch, posts):
