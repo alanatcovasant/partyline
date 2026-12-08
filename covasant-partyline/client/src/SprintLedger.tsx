@@ -288,9 +288,9 @@ export function SprintLedger() {
             <div className="kpi-subtext">{summary.totals.open_points} points pending across stages 1a–1e</div>
           </div>
           <div className="kpi-card kpi-card-closed">
-            <div className="kpi-label">Completed &amp; Validated</div>
+            <div className="kpi-label">Closed</div>
             <div className="kpi-value">{summary.totals.closed_issues} <span className="kpi-unit">issues</span></div>
-            <div className="kpi-subtext">{summary.totals.closed_points} points closed (152 validated)</div>
+            <div className="kpi-subtext">{summary.totals.closed_points} points closed ({summary.stages["2"]?.count || 0} validated)</div>
           </div>
           <div className="kpi-card kpi-card-origin">
             <div className="kpi-label">Work Origin Breakdown</div>
