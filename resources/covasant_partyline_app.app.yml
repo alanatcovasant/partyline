@@ -42,4 +42,4 @@ resources:
           secret:
             scope: partyline
             key: github-webhook-secret
-            permission: CAN_READ
+            permission: READ
