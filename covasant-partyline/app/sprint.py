@@ -1217,9 +1217,9 @@ def get_retro(sprint_number: int) -> dict[str, Any]:
         if not row:
             raise LookupError(f"sprint {sprint_number} not found")
         rework = conn.execute(
-            "SELECT count(*) FROM sprint_events WHERE sprint_number = %s AND event_type = 'validation_failed'",
+            "SELECT count(*) AS n FROM sprint_events WHERE sprint_number = %s AND event_type = 'validation_failed'",
             (sprint_number,),
-        ).fetchone()[0]
+        ).fetchone()["n"]
     items = list_items(sprint_number, limit=5000)
     snap = row["closeout_snapshot"] or _closeout_snapshot(sprint_number, items)
     touched_pts = sum(i.get("points") or 0 for i in items if (i.get("origin") or "") == "touched")
