@@ -7,7 +7,12 @@ Mirrors the MCP tool surface over the same data layer.
 from __future__ import annotations
 
 import asyncio
+import hashlib
+import hmac as hmac_mod
+import json
 import logging
+import os
+import re
 import time
 from datetime import date as date_type
 from datetime import datetime, timezone
@@ -828,7 +833,60 @@ async def delete_subscription(
 
 @router.post("/events")
 async def emit_event(body: events.EventEmit) -> dict:
-    return await run_in_threadpool(events.emit, body)
+    res = await run_in_threadpool(events.emit, body)
+    # Fire-and-forget sync bus (#51/3a): github.* events carrying repo+issue_number
+    # enqueue a refresh for every sprint board holding the ref — no synchronous
+    # GitHub read at emit time.
+    if body.event_type.startswith("github.") and body.repo:
+        issue = (body.attributes or {}).get("issue_number")
+        if isinstance(issue, int):
+            try:
+                res["refresh_enqueued"] = await run_in_threadpool(
+                    sprint.enqueue_refresh_for_issue, body.repo, issue,
+                    body.event_type, f"event:{body.source}")
+            except Exception:
+                pass
+    return res
+
+
+@router.post("/webhooks/github")
+async def github_webhook(request: Request) -> dict:
+    """GitHub push path (#51/3b): verify HMAC, map issue/PR events to refresh-queue
+    enqueues. Signature required when GITHUB_WEBHOOK_SECRET is configured."""
+    raw = await request.body()
+    secret = os.getenv("GITHUB_WEBHOOK_SECRET")
+    if secret:
+        sig = request.headers.get("X-Hub-Signature-256", "")
+        want = "sha256=" + hmac_mod.new(secret.encode(), raw, hashlib.sha256).hexdigest()
+        if not hmac_mod.compare_digest(sig, want):
+            raise HTTPException(401, "bad webhook signature")
+    event = request.headers.get("X-GitHub-Event", "")
+    try:
+        payload = json.loads(raw or b"{}")
+    except ValueError:
+        raise HTTPException(400, "bad json")
+    repo = ((payload.get("repository") or {}).get("full_name") or "").strip()
+    enqueued = 0
+    if repo:
+        refs: set[int] = set()
+        if event == "issues" and isinstance((payload.get("issue") or {}).get("number"), int):
+            refs.add(payload["issue"]["number"])
+        elif event == "pull_request" and isinstance((payload.get("pull_request") or {}).get("number"), int):
+            pr = payload["pull_request"]
+            refs.update(int(m) for m in re.findall(r"#(\d+)", pr.get("body") or ""))
+            refs.add(pr["number"])
+        elif event == "push":
+            for c in payload.get("commits") or []:
+                refs.update(int(m) for m in re.findall(r"#(\d+)", c.get("message") or ""))
+        for num in refs:
+            try:
+                enqueued += await run_in_threadpool(
+                    sprint.enqueue_refresh_for_issue, repo, num,
+                    f"github-webhook:{event}", "webhook")
+            except Exception:
+                pass
+    return {"event": event, "repo": repo, "refs": len(refs) if repo else 0,
+            "enqueued": enqueued, "verified": bool(secret)}
 
 
 @router.get("/events")

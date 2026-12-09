@@ -753,6 +753,13 @@ _MIGRATIONS = [
            ON sprint_refresh_queue (sprint_number, repo, issue_number)""",
     """CREATE INDEX IF NOT EXISTS idx_sprint_refresh_pending
            ON sprint_refresh_queue (requested_at) WHERE state = 'pending'""",
+    # Three-tier GitHub sync (#51): cache-TTL tracking on sprint_items. github_refresh_at
+    # is set when github_sync applies a snapshot; github_stale marks refs whose cached
+    # data aged past their activity-tier TTL — the drain re-enqueues them.
+    "ALTER TABLE sprint_items ADD COLUMN IF NOT EXISTS github_refresh_at TIMESTAMPTZ",
+    "ALTER TABLE sprint_items ADD COLUMN IF NOT EXISTS github_stale BOOLEAN NOT NULL DEFAULT false",
+    """CREATE INDEX IF NOT EXISTS idx_sprint_items_github_stale
+           ON sprint_items (sprint_number) WHERE github_stale""",
     # Seats (#54): a working-session identity per terminal/IDE/agent instance — answers
     # "who is working on what right now". seat_journal is the append-only audit trail
     # of context changes; seats holds the latest projection.
@@ -899,7 +906,7 @@ def enqueue_sprint_refresh(
            ON CONFLICT (sprint_number, repo, issue_number) DO UPDATE
               SET state = 'pending', requested_at = now(), reason = EXCLUDED.reason,
                   source = EXCLUDED.source, requested_by = EXCLUDED.requested_by
-            WHERE sprint_refresh_queue.state <> 'pending'""",
+            WHERE sprint_refresh_queue.state NOT IN ('pending', 'dead')""",
         (reason, source, requested_by, repo, issue_number),
     )
 

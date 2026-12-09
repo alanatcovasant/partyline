@@ -443,15 +443,26 @@ def command(args: argparse.Namespace) -> None:
         for r in refs:
             groups[(r["sprint_number"], r["repo"])].append(r["issue_number"])
 
-        totals = {"applied": 0, "skipped": 0, "fetched": 0, "fetch_failed": 0}
+        totals = {"applied": 0, "skipped": 0, "fetched": 0, "fetch_failed": 0, "dead": 0}
         for (snum, repo), nums in groups.items():
-            snaps = [s for n in sorted(set(nums)) if (s := _gh_snapshot(gh, repo, n))]
+            snaps = []
+            failed = []
+            for n in sorted(set(nums)):
+                s = _gh_snapshot(gh, repo, n)
+                if s:
+                    snaps.append(s)
+                else:
+                    # Bare repo names can never resolve via gh — server marks dead (#78).
+                    failed.append({"repo": repo, "issue_number": n,
+                                   "error": "gh fetch failed" + (" (no owner/repo)" if "/" not in repo else "")})
             totals["fetched"] += len(snaps)
-            totals["fetch_failed"] += len(set(nums)) - len(snaps)
-            if snaps:
-                res = cli._request("POST", base_url, f"/api/sprint/{snum}/github-sync", {"items": snaps})
+            totals["fetch_failed"] += len(failed)
+            if snaps or failed:
+                res = cli._request("POST", base_url, f"/api/sprint/{snum}/github-sync",
+                                   {"items": snaps, "failed": failed})
                 totals["applied"] += res.get("applied", 0)
                 totals["skipped"] += res.get("skipped", 0)
+                totals["dead"] += res.get("dead", 0)
         # Post-drain audit (#49): reconcile each touched sprint so anomalies
         # (PASS-unpromoted, missing stamps/evidence) surface with the run.
         reconcile: dict[int, dict] = {}
