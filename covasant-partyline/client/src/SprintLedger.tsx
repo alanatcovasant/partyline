@@ -18,6 +18,8 @@ export type SprintSummary = {
     end_date?: string | null;
     status: string;
     capacity_days?: number | null;
+    target_points?: number | null;
+    closeout_snapshot?: Record<string, unknown> | null;
     goals?: SprintGoal[] | string[];
   };
   totals: {
@@ -30,6 +32,7 @@ export type SprintSummary = {
   };
   stages: Record<string, { count: number; points: number }>;
   origins: Record<string, { count: number; points: number }>;
+  goal_progress?: { id: string; title: string; status: string; linked: number; done: number; done_points: number; linked_points: number }[];
   by_owner: Record<string, { issues: number; points: number }>;
 };
 
@@ -52,6 +55,8 @@ export type SprintItem = {
   build_stamp?: string | null;
   validation_result?: string | null;
   evidence_url?: string | null;
+  carried_from_sprint?: number | null;
+  carry_count?: number | null;
   created_at: string;
   updated_at: string;
 };
@@ -95,6 +100,9 @@ export function SprintLedger() {
   const [reconcileData, setReconcileData] = useState<any>(null);
   const [reconcileLoading, setReconcileLoading] = useState(false);
 
+  // Retro + closeout snapshot (#27)
+  const [retroData, setRetroData] = useState<any>(null);
+
   // Pagination
   const [page, setPage] = useState(0);
   const pageSize = 25;
@@ -116,6 +124,14 @@ export function SprintLedger() {
 
       setSummary(sumJson);
       setItems(itemsJson);
+      if (sumJson?.sprint?.status === "completed" || sumJson?.sprint?.closeout_snapshot) {
+        fetch(`/api/sprint/${sprint}/retro`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then(setRetroData)
+          .catch(() => setRetroData(null));
+      } else {
+        setRetroData(null);
+      }
     } catch (e) {
       setError(String(e));
     } finally {
@@ -232,6 +248,7 @@ export function SprintLedger() {
                 {summary?.sprint.start_date && <span>Start: {new Date(summary.sprint.start_date).toLocaleDateString()} </span>}
                 {summary?.sprint.end_date && <span>End: {new Date(summary.sprint.end_date).toLocaleDateString()} </span>}
                 {summary?.sprint.capacity_days && <span>Capacity: {summary.sprint.capacity_days} days</span>}
+                {summary?.sprint.target_points && <span>Target: {summary.sprint.target_points} pts</span>}
               </div>
             )}
             {Array.isArray(summary?.sprint.goals) && summary.sprint.goals.length > 0 && (
@@ -241,9 +258,18 @@ export function SprintLedger() {
                   {summary.sprint.goals.map((g: any, i: number) => (
                     <li key={i}>
                       {typeof g === "string" ? g : (g?.title || JSON.stringify(g))}
+                      {typeof g === "object" && g?.status && (
+                        <span className="muted"> [{g.status}]</span>
+                      )}
                       {typeof g === "object" && g?.linked_issues?.length > 0 && (
                         <span className="muted"> (issues: {g.linked_issues.map((n: number) => `#${n}`).join(", ")})</span>
                       )}
+                      {(() => {
+                        const gp = summary?.goal_progress?.find((x) => x.id === g?.id);
+                        return gp && gp.linked > 0 ? (
+                          <span className="muted"> — {gp.done}/{gp.linked} done, {gp.done_points}/{gp.linked_points} pts</span>
+                        ) : null;
+                      })()}
                     </li>
                   ))}
                 </ul>
@@ -267,6 +293,15 @@ export function SprintLedger() {
               title="View or download generated markdown tracker"
             >
               📄 View Markdown
+            </a>
+            <a
+              href={`/api/sprint/${sprintNumber}/render?format=marp`}
+              target="_blank"
+              rel="noopener noreferrer"
+              className="btn-secondary"
+              title="Marp close-deck markdown (say/do, goals, carry-over)"
+            >
+              🎞 Close Deck
             </a>
             <button
               type="button"
@@ -342,6 +377,49 @@ export function SprintLedger() {
               <span className="dot-touched">● Touched ({summary.origins.touched?.count || 0})</span>
             </div>
           </div>
+        </div>
+      )}
+
+      {/* Closeout snapshot + retro (#27): only for closed sprints */}
+      {retroData?.derived && (
+        <div className="stage-flow-card">
+          <div className="stage-flow-header">
+            <span style={{ fontWeight: 600 }}>Closeout &amp; Retro</span>
+            {retroData.closed_at && <span className="muted" style={{ fontSize: "0.85em" }}>closed {new Date(retroData.closed_at).toLocaleString()}</span>}
+          </div>
+          <div className="kpi-grid" style={{ marginTop: "0.5rem" }}>
+            <div className="kpi-card">
+              <div className="kpi-label">Say/Do Ratio</div>
+              <div className="kpi-value">{retroData.derived.say_do_ratio != null ? `${Math.round(retroData.derived.say_do_ratio * 100)}%` : "—"}</div>
+              <div className="kpi-subtext">{retroData.derived.closeout_snapshot?.delivered_points || 0} of {retroData.derived.closeout_snapshot?.committed_points || 0} committed pts delivered</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Scope Creep</div>
+              <div className="kpi-value">{retroData.derived.scope_creep_ratio != null ? `${Math.round(retroData.derived.scope_creep_ratio * 100)}%` : "—"}</div>
+              <div className="kpi-subtext">touched points vs committed points</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Validation Rework</div>
+              <div className="kpi-value">{retroData.derived.validation_rework_events}</div>
+              <div className="kpi-subtext">validation_failed events; {retroData.derived.closeout_snapshot?.unvalidated_closures || 0} unvalidated closures</div>
+            </div>
+            <div className="kpi-card">
+              <div className="kpi-label">Chronic Carryovers</div>
+              <div className="kpi-value">{(retroData.derived.chronic_carryovers || []).length}</div>
+              <div className="kpi-subtext">items carried 2+ sprints</div>
+            </div>
+          </div>
+          {(retroData.retro?.went_well || retroData.retro?.friction || retroData.retro?.action_items) && (
+            <div style={{ marginTop: "0.75rem", fontSize: "0.9em" }}>
+              {retroData.retro.went_well && <p><b>Went well:</b> {retroData.retro.went_well}</p>}
+              {retroData.retro.friction && <p><b>Friction:</b> {retroData.retro.friction}</p>}
+              {Array.isArray(retroData.retro.action_items) && retroData.retro.action_items.length > 0 && (
+                <div><b>Action items:</b><ul style={{ margin: "0.25rem 0", paddingLeft: "1.25rem" }}>
+                  {retroData.retro.action_items.map((a: any, i: number) => <li key={i}>{typeof a === "string" ? a : a.text || JSON.stringify(a)}</li>)}
+                </ul></div>
+              )}
+            </div>
+          )}
         </div>
       )}
 
@@ -640,6 +718,11 @@ export function SprintLedger() {
                     >
                       {originCfg.label}
                     </span>
+                    {(it.carry_count ?? 0) > 0 && (
+                      <div className="muted" style={{ fontSize: "0.75em" }} title={`Carried from sprint ${it.carried_from_sprint}`}>
+                        ↻ {it.carry_count}× carried{it.carried_from_sprint ? ` (s${it.carried_from_sprint})` : ""}
+                      </div>
+                    )}
                   </td>
                   <td>
                     {it.assignee ? (

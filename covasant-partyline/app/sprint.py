@@ -38,6 +38,12 @@ class SprintCreate(BaseModel):
     status: str = Field("active", max_length=32)
     capacity_days: float | None = None
     goals: list[SprintGoal | dict[str, Any]] = Field(default_factory=list)
+    target_points: int | None = None
+    default_repo: str | None = Field(None, max_length=200)
+    repos: list[str] = Field(default_factory=list)
+    milestones: list[dict[str, Any]] = Field(default_factory=list)
+    release_builds: list[str] = Field(default_factory=list)
+    retro: dict[str, Any] | None = None
     metadata: dict[str, Any] = Field(default_factory=dict)
 
 
@@ -104,8 +110,9 @@ class SprintSeedBatch(BaseModel):
 def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
     with db.get_pool().connection() as conn:
         row = conn.execute(
-            """INSERT INTO sprints (sprint_number, title, theme, start_date, end_date, status, capacity_days, goals, metadata, updated_at)
-               VALUES (%s, %s, %s, %s::timestamptz, %s::timestamptz, %s, %s, %s, %s, now())
+            """INSERT INTO sprints (sprint_number, title, theme, start_date, end_date, status, capacity_days, goals,
+                   target_points, default_repo, repos, milestones, release_builds, retro, metadata, updated_at)
+               VALUES (%s, %s, %s, %s::timestamptz, %s::timestamptz, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, now())
                ON CONFLICT (sprint_number) DO UPDATE
                SET title = EXCLUDED.title,
                    theme = COALESCE(EXCLUDED.theme, sprints.theme),
@@ -114,6 +121,12 @@ def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
                    status = EXCLUDED.status,
                    capacity_days = COALESCE(EXCLUDED.capacity_days, sprints.capacity_days),
                    goals = CASE WHEN EXCLUDED.goals <> '[]'::jsonb THEN EXCLUDED.goals ELSE sprints.goals END,
+                   target_points = COALESCE(EXCLUDED.target_points, sprints.target_points),
+                   default_repo = COALESCE(EXCLUDED.default_repo, sprints.default_repo),
+                   repos = CASE WHEN EXCLUDED.repos <> '[]'::jsonb THEN EXCLUDED.repos ELSE sprints.repos END,
+                   milestones = CASE WHEN EXCLUDED.milestones <> '[]'::jsonb THEN EXCLUDED.milestones ELSE sprints.milestones END,
+                   release_builds = CASE WHEN EXCLUDED.release_builds <> '[]'::jsonb THEN EXCLUDED.release_builds ELSE sprints.release_builds END,
+                   retro = COALESCE(EXCLUDED.retro, sprints.retro),
                    metadata = sprints.metadata || EXCLUDED.metadata,
                    updated_at = now()
                RETURNING *""",
@@ -126,6 +139,12 @@ def create_or_update_sprint(body: SprintCreate) -> dict[str, Any]:
                 body.status,
                 body.capacity_days,
                 json.dumps([g.model_dump() if hasattr(g, "model_dump") else g for g in body.goals]),
+                body.target_points,
+                body.default_repo,
+                json.dumps(body.repos),
+                json.dumps(body.milestones),
+                json.dumps(body.release_builds),
+                json.dumps(body.retro) if body.retro is not None else None,
                 json.dumps(body.metadata),
             ),
         ).fetchone()
@@ -793,6 +812,7 @@ def get_summary(sprint_number: int) -> dict[str, Any]:
             "stages": {s: {"count": stage_counts[s], "points": stage_points[s]} for s in STAGES},
             "origins": {o: {"count": origin_counts[o], "points": origin_points[o]} for o in ORIGINS},
             "by_owner": by_owner,
+            "goal_progress": goal_progress(sprint_number),
         }
 
 
@@ -1069,3 +1089,239 @@ def reconcile(sprint_number: int) -> dict[str, Any]:
         "anomalies_count": len(anomalies),
         "anomalies": anomalies,
     }
+
+
+# ---------------------------------------------------------------------------
+# Sprint lifecycle: closeout, rollover, retro, goal CRUD (#27)
+
+
+def _closeout_snapshot(sprint_number: int, items: list[dict[str, Any]]) -> dict[str, Any]:
+    """Frozen end-of-sprint summary: Say/Do, per-origin delivery, closure quality."""
+    by_origin: dict[str, dict[str, Any]] = {}
+    committed_pts = delivered_pts = 0
+    validated = unvalidated = 0
+    for it in items:
+        o = it.get("origin") or "touched"
+        ent = by_origin.setdefault(o, {"count": 0, "points": 0, "done": 0})
+        ent["count"] += 1
+        ent["points"] += it.get("points") or 0
+        pts = it.get("points") or 0
+        if o in ("committed", "spillover"):
+            committed_pts += pts
+        if it.get("stage") == "2":
+            ent["done"] += 1
+            delivered_pts += pts
+            validated += 1
+        elif it.get("stage") == "2b":
+            unvalidated += 1
+    return {
+        "computed_at": datetime.now(timezone.utc).isoformat(),
+        "say_do_ratio": round(delivered_pts / committed_pts, 3) if committed_pts else None,
+        "committed_points": committed_pts,
+        "delivered_points": delivered_pts,
+        "validated_closures": validated,
+        "unvalidated_closures": unvalidated,
+        "by_origin": by_origin,
+        "chronic_carryovers": [
+            {"repo": it["repo"], "issue_number": it["issue_number"],
+             "carry_count": it.get("carry_count", 0)}
+            for it in items if (it.get("carry_count") or 0) >= 2
+        ],
+    }
+
+
+def close_sprint(sprint_number: int) -> dict[str, Any]:
+    """Freeze the closeout snapshot and mark the sprint completed (#27)."""
+    items = list_items(sprint_number, limit=5000)
+    snap = _closeout_snapshot(sprint_number, items)
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            """UPDATE sprints SET status = 'completed', closed_at = now(),
+                      end_date = COALESCE(end_date, now()),
+                      closeout_snapshot = %s::jsonb, updated_at = now()
+                 WHERE sprint_number = %s RETURNING *""",
+            (json.dumps(snap), sprint_number),
+        ).fetchone()
+        conn.commit()
+    if not row:
+        raise LookupError(f"sprint {sprint_number} not found")
+    return {"sprint": dict(row), "closeout_snapshot": snap}
+
+
+def rollover_sprint(
+    from_sprint: int,
+    to_sprint: int,
+    *,
+    close_source: bool = False,
+    activate: bool = True,
+    title: str | None = None,
+    theme: str | None = None,
+) -> dict[str, Any]:
+    """Carry a sprint's open items onto another sprint's board as spillover (#27).
+
+    Items not in 2/2b are enrolled on the target with origin='spillover',
+    carried_from_sprint set, and carry_count incremented — so chronically
+    slipping items (2+ carries) surface in retros automatically.
+    """
+    items = list_items(from_sprint, limit=5000)
+    carried = [it for it in items if it.get("stage") not in ("2", "2b")]
+    seeds = []
+    for it in carried:
+        seeds.append(SprintItemSeed(
+            repo=it["repo"], issue_number=it["issue_number"], title=it.get("title"),
+            origin="spillover", stage=it.get("stage") or "1d",
+            points=it.get("points") or 0, owner=it.get("owner"),
+            validator_script=it.get("validator_script"),
+            prs=it.get("prs") or [],
+            metadata={**(it.get("metadata") or {}),
+                      "rolled_from": {"sprint": from_sprint, "origin": it.get("origin")}},
+        ))
+    batch = SprintSeedBatch(
+        sprint_number=to_sprint, title=title or f"Sprint {to_sprint}",
+        theme=theme, items=seeds,
+    )
+    result = seed_items(batch)
+    # Lineage columns need a second pass — seed upserts don't carry them.
+    with db.get_pool().connection() as conn:
+        for it in carried:
+            conn.execute(
+                """UPDATE sprint_items
+                      SET carried_from_sprint = %s,
+                          carry_count = COALESCE(
+                              (SELECT carry_count FROM sprint_items
+                                WHERE sprint_number = %s AND lower(repo) = lower(%s)
+                                  AND issue_number = %s),
+                              0) + 1
+                    WHERE sprint_number = %s AND lower(repo) = lower(%s) AND issue_number = %s""",
+                (from_sprint, from_sprint, it["repo"], it["issue_number"],
+                 to_sprint, it["repo"], it["issue_number"]),
+            )
+        conn.commit()
+    if close_source:
+        close_sprint(from_sprint)
+    if activate:
+        create_or_update_sprint(SprintCreate(
+            sprint_number=to_sprint, title=title or f"Sprint {to_sprint}",
+            theme=theme, status="active"))
+    return {"from_sprint": from_sprint, "to_sprint": to_sprint,
+            "carried": len(carried), **result}
+
+
+def get_retro(sprint_number: int) -> dict[str, Any]:
+    """Retro record + auto-derived flow metrics (#27)."""
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT retro, closeout_snapshot, closed_at FROM sprints WHERE sprint_number = %s",
+            (sprint_number,),
+        ).fetchone()
+        if not row:
+            raise LookupError(f"sprint {sprint_number} not found")
+        rework = conn.execute(
+            "SELECT count(*) FROM sprint_events WHERE sprint_number = %s AND event_type = 'validation_failed'",
+            (sprint_number,),
+        ).fetchone()[0]
+    items = list_items(sprint_number, limit=5000)
+    snap = row["closeout_snapshot"] or _closeout_snapshot(sprint_number, items)
+    touched_pts = sum(i.get("points") or 0 for i in items if (i.get("origin") or "") == "touched")
+    committed_pts = sum(i.get("points") or 0 for i in items if (i.get("origin") or "") in ("committed", "spillover"))
+    return {
+        "sprint_number": sprint_number,
+        "retro": row["retro"] or {},
+        "closed_at": row["closed_at"],
+        "derived": {
+            "say_do_ratio": snap.get("say_do_ratio"),
+            "scope_creep_ratio": round(touched_pts / committed_pts, 3) if committed_pts else None,
+            "validation_rework_events": rework,
+            "chronic_carryovers": snap.get("chronic_carryovers", []),
+            "closeout_snapshot": snap,
+        },
+    }
+
+
+def set_retro(sprint_number: int, retro: dict[str, Any]) -> dict[str, Any]:
+    """Merge-write the structured retro record (went_well/friction/action_items)."""
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            """UPDATE sprints SET retro = COALESCE(retro, '{}'::jsonb) || %s::jsonb,
+                      updated_at = now()
+                 WHERE sprint_number = %s RETURNING sprint_number""",
+            (json.dumps(retro), sprint_number),
+        ).fetchone()
+        conn.commit()
+    if not row:
+        raise LookupError(f"sprint {sprint_number} not found")
+    return get_retro(sprint_number)
+
+
+def _goals_of(row: dict[str, Any]) -> list[dict[str, Any]]:
+    goals = row.get("goals") or []
+    return [dict(g) for g in goals]
+
+
+def add_goal(sprint_number: int, goal: SprintGoal) -> dict[str, Any]:
+    """Append a goal without overwriting the whole goals array (#27)."""
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT goals FROM sprints WHERE sprint_number = %s", (sprint_number,)).fetchone()
+        if not row:
+            raise LookupError(f"sprint {sprint_number} not found")
+        goals = _goals_of(row)
+        existing_ids = {g.get("id") for g in goals}
+        gid = goal.id or f"g{len(goals) + 1}"
+        if gid in existing_ids:
+            raise ValueError(f"goal id {gid} already exists on sprint {sprint_number}")
+        g = goal.model_copy(update={"id": gid})
+        goals.append(g.model_dump())
+        conn.execute("UPDATE sprints SET goals = %s::jsonb, updated_at = now() WHERE sprint_number = %s",
+                     (json.dumps(goals), sprint_number))
+        conn.commit()
+    return {"sprint_number": sprint_number, "goal": g.model_dump(), "goals": goals}
+
+
+def update_goal(sprint_number: int, goal_id: str, patch: dict[str, Any]) -> dict[str, Any]:
+    """Patch fields on one goal (status/outcome_note/etc.) by id (#27)."""
+    allowed = {"title", "description", "owner", "status", "linked_issues",
+               "success_criteria", "outcome_note"}
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT goals FROM sprints WHERE sprint_number = %s", (sprint_number,)).fetchone()
+        if not row:
+            raise LookupError(f"sprint {sprint_number} not found")
+        goals = _goals_of(row)
+        hit = next((g for g in goals if g.get("id") == goal_id), None)
+        if hit is None:
+            raise LookupError(f"goal {goal_id} not found on sprint {sprint_number}")
+        for k, v in patch.items():
+            if k in allowed:
+                hit[k] = v
+        conn.execute("UPDATE sprints SET goals = %s::jsonb, updated_at = now() WHERE sprint_number = %s",
+                     (json.dumps(goals), sprint_number))
+        conn.commit()
+    return {"sprint_number": sprint_number, "goal": hit}
+
+
+def goal_progress(sprint_number: int) -> list[dict[str, Any]]:
+    """Per-goal delivery computed live from linked sprint_items (#27)."""
+    with db.get_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT goals FROM sprints WHERE sprint_number = %s", (sprint_number,)).fetchone()
+        if not row:
+            return []
+    goals = _goals_of(row)
+    items = list_items(sprint_number, limit=5000)
+    by_issue = {i["issue_number"]: i for i in items}
+    out = []
+    for g in goals:
+        linked = g.get("linked_issues") or []
+        rows = [by_issue[n] for n in linked if n in by_issue]
+        done = [i for i in rows if i.get("stage") == "2"]
+        out.append({
+            "id": g.get("id"), "title": g.get("title"), "status": g.get("status"),
+            "owner": g.get("owner"),
+            "linked": len(linked), "enrolled": len(rows), "done": len(done),
+            "done_points": sum(i.get("points") or 0 for i in done),
+            "linked_points": sum(i.get("points") or 0 for i in rows),
+            "open": [{"issue_number": i["issue_number"], "stage": i.get("stage")}
+                     for i in rows if i.get("stage") not in ("2", "2b")],
+        })
+    return out

@@ -13,6 +13,7 @@ from datetime import date as date_type
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
+from pydantic import BaseModel
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
@@ -292,6 +293,70 @@ async def sprint_github_sync(sprint_number: int, body: sprint.SprintGitHubSync) 
 @router.post("/sprint/{sprint_number}/reconcile")
 async def sprint_reconcile(sprint_number: int) -> dict:
     return await run_in_threadpool(sprint.reconcile, sprint_number)
+
+
+@router.post("/sprint/{sprint_number}/close")
+async def sprint_close(sprint_number: int) -> dict:
+    """Freeze the closeout snapshot (Say/Do, origins, closure quality) + complete (#27)."""
+    try:
+        return await run_in_threadpool(sprint.close_sprint, sprint_number)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+class SprintRollover(BaseModel):
+    to_sprint: int
+    close_source: bool = False
+    activate: bool = True
+    title: str | None = None
+    theme: str | None = None
+
+
+@router.post("/sprint/{sprint_number}/rollover")
+async def sprint_rollover(sprint_number: int, body: SprintRollover) -> dict:
+    """Carry open items to another sprint as spillover with carry lineage (#27)."""
+    try:
+        return await run_in_threadpool(
+            sprint.rollover_sprint, sprint_number, body.to_sprint,
+            close_source=body.close_source, activate=body.activate,
+            title=body.title, theme=body.theme)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.get("/sprint/{sprint_number}/retro")
+async def sprint_retro_get(sprint_number: int) -> dict:
+    try:
+        return await run_in_threadpool(sprint.get_retro, sprint_number)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.post("/sprint/{sprint_number}/retro")
+async def sprint_retro_set(sprint_number: int, body: dict) -> dict:
+    """Merge-write went_well / friction / action_items into the retro record (#27)."""
+    try:
+        return await run_in_threadpool(sprint.set_retro, sprint_number, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+
+
+@router.post("/sprint/{sprint_number}/goals")
+async def sprint_goal_add(sprint_number: int, body: sprint.SprintGoal) -> dict:
+    try:
+        return await run_in_threadpool(sprint.add_goal, sprint_number, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@router.patch("/sprint/{sprint_number}/goals/{goal_id}")
+async def sprint_goal_update(sprint_number: int, goal_id: str, body: dict) -> dict:
+    try:
+        return await run_in_threadpool(sprint.update_goal, sprint_number, goal_id, body)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
 
 
 # Seats (#54): who's working on what right now.
