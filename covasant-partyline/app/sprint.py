@@ -409,7 +409,7 @@ def record_event(sprint_number: int, event: SprintEventCreate) -> dict[str, Any]
                     next_stage = "1a"
             elif event.event_type == "validation_passed":
                 next_result = "PASS"
-                if payload.get("close", False):
+                if payload.get("close", False) or next_stage == "2b":
                     next_stage = "2"
             elif event.event_type == "validation_failed":
                 next_result = "FAIL"
