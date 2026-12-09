@@ -13,6 +13,11 @@ resources:
         env:
           - name: PARTYLINE_PRESENCE_IDLE
             value: ${var.presence_idle_seconds}
+          # GitHub webhook HMAC secret (#51): bound via the secret resource below —
+          # this config.env path is the one the platform resolves value_from on
+          # (app.yaml env is re-read at start but does NOT resolve secret resources).
+          - name: GITHUB_WEBHOOK_SECRET
+            value_from: github_webhook_secret
 
       # Teammate access: every workspace user can reach the app (bridge/CLI/dashboard).
       # Each teammate still authenticates with their own Databricks OAuth (U2M or SP).
