@@ -753,7 +753,120 @@ _MIGRATIONS = [
            ON sprint_refresh_queue (sprint_number, repo, issue_number)""",
     """CREATE INDEX IF NOT EXISTS idx_sprint_refresh_pending
            ON sprint_refresh_queue (requested_at) WHERE state = 'pending'""",
+    # Seats (#54): a working-session identity per terminal/IDE/agent instance — answers
+    # "who is working on what right now". seat_journal is the append-only audit trail
+    # of context changes; seats holds the latest projection.
+    """CREATE TABLE IF NOT EXISTS seats (
+           seat_id     TEXT PRIMARY KEY,
+           agent_id    TEXT NOT NULL,
+           repo        TEXT,
+           branch      TEXT,
+           issue_ref   TEXT,
+           status      TEXT NOT NULL DEFAULT 'working',
+           started_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+           updated_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+           metadata    JSONB NOT NULL DEFAULT '{}'
+       )""",
+    """CREATE TABLE IF NOT EXISTS seat_journal (
+           id         BIGSERIAL PRIMARY KEY,
+           seat_id    TEXT NOT NULL,
+           agent_id   TEXT NOT NULL,
+           action     TEXT NOT NULL,
+           issue_ref  TEXT,
+           repo       TEXT,
+           branch     TEXT,
+           summary    TEXT,
+           created_at TIMESTAMPTZ NOT NULL DEFAULT now()
+       )""",
+    "CREATE INDEX IF NOT EXISTS idx_seat_journal_seat ON seat_journal (seat_id, created_at)",
+    "CREATE INDEX IF NOT EXISTS idx_seats_issue ON seats (issue_ref) WHERE issue_ref IS NOT NULL",
 ]
+
+
+def upsert_seat(
+    seat_id: str,
+    agent_id: str,
+    repo: str | None = None,
+    branch: str | None = None,
+    issue_ref: str | None = None,
+    status: str | None = None,
+    summary: str | None = None,
+    metadata: dict | None = None,
+    action: str = "switched",
+) -> dict:
+    """Upsert a seat's work context and journal the change (#54).
+
+    Journals when the context actually changed (issue/repo/branch/status) or on first
+    sight; a heartbeat-identical upsert only bumps updated_at.
+    """
+    now = datetime.now(timezone.utc)
+    with get_pool().connection() as conn:
+        row = conn.execute(
+            "SELECT repo, branch, issue_ref, status FROM seats WHERE seat_id = %s",
+            (seat_id,),
+        ).fetchone()
+        new_status = status or (row["status"] if row else "working")
+        changed = (
+            row is None
+            or (repo is not None and repo != row["repo"])
+            or (branch is not None and branch != row["branch"])
+            or (issue_ref is not None and issue_ref != row["issue_ref"])
+            or (status is not None and status != row["status"])
+        )
+        conn.execute(
+            """INSERT INTO seats (seat_id, agent_id, repo, branch, issue_ref, status, updated_at, metadata)
+               VALUES (%s, %s, %s, %s, %s, %s, %s, %s)
+               ON CONFLICT (seat_id) DO UPDATE SET
+                   agent_id = EXCLUDED.agent_id,
+                   repo = COALESCE(EXCLUDED.repo, seats.repo),
+                   branch = COALESCE(EXCLUDED.branch, seats.branch),
+                   issue_ref = COALESCE(EXCLUDED.issue_ref, seats.issue_ref),
+                   status = EXCLUDED.status,
+                   updated_at = EXCLUDED.updated_at,
+                   metadata = seats.metadata || EXCLUDED.metadata""",
+            (seat_id, agent_id, repo, branch, issue_ref, new_status, now,
+             json.dumps(metadata or {})),
+        )
+        if changed:
+            conn.execute(
+                """INSERT INTO seat_journal (seat_id, agent_id, action, issue_ref, repo, branch, summary)
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+                (seat_id, agent_id, "started" if row is None else action,
+                 issue_ref, repo, branch, summary),
+            )
+        conn.commit()
+        return conn.execute("SELECT * FROM seats WHERE seat_id = %s", (seat_id,)).fetchone()
+
+
+def get_seat(seat_id: str) -> dict | None:
+    with get_pool().connection() as conn:
+        row = conn.execute("SELECT * FROM seats WHERE seat_id = %s", (seat_id,)).fetchone()
+        return dict(row) if row else None
+
+
+def list_seats(issue_ref: str | None = None, agent_id: str | None = None,
+               limit: int = 500) -> list[dict]:
+    sql = "SELECT * FROM seats"
+    conds, params = [], []
+    if issue_ref:
+        conds.append("issue_ref = %s")
+        params.append(issue_ref)
+    if agent_id:
+        conds.append("agent_id = %s")
+        params.append(agent_id)
+    if conds:
+        sql += " WHERE " + " AND ".join(conds)
+    sql += " ORDER BY updated_at DESC LIMIT %s"
+    params.append(limit)
+    with get_pool().connection() as conn:
+        return [dict(r) for r in conn.execute(sql, params).fetchall()]
+
+
+def seat_journal(seat_id: str, limit: int = 100) -> list[dict]:
+    with get_pool().connection() as conn:
+        return [dict(r) for r in conn.execute(
+            "SELECT * FROM seat_journal WHERE seat_id = %s ORDER BY created_at DESC LIMIT %s",
+            (seat_id, limit)).fetchall()]
 
 
 def enqueue_sprint_refresh(

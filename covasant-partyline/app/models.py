@@ -194,6 +194,11 @@ class PostMessage(BaseModel):
     event_time: datetime | None = Field(
         None, description="Agent emit time (ISO-8601). Defaults server-side to now() when omitted."
     )
+    seat_id: str | None = Field(
+        None,
+        description="Working-session identity (#54). When set, the seat's work context "
+        "is updated from this message's repo/issue_ref. Defaults to agent_id.",
+    )
     allow_unregistered_recipient: bool = Field(
         False,
         description="Permit a recipient that has never registered. Off by default: an "
@@ -254,6 +259,7 @@ class ClaimRequest(BaseModel):
     claim_scope: ClaimScope = ClaimScope.exclusive
     reason: str | None = None
     ttl_seconds: int | None = None
+    seat_id: str | None = Field(None, description="Working-session identity (#54); defaults to agent_id")
 
     @field_validator("resource_path")
     @classmethod
@@ -272,6 +278,7 @@ class ClaimWorkItemRequest(BaseModel):
     claim_scope: ClaimScope = ClaimScope.exclusive
     reason: str | None = None
     ttl_seconds: int | None = None
+    seat_id: str | None = Field(None, description="Working-session identity (#54); defaults to agent_id")
 
     @field_validator("work_item")
     @classmethod
@@ -282,6 +289,20 @@ class ClaimWorkItemRequest(BaseModel):
     @classmethod
     def _check_paths(cls, v: list[str]) -> list[str]:
         return [_canonical(p) for p in v]
+
+
+class SeatUpsert(BaseModel):
+    """A working-session identity's current work context (#54)."""
+
+    seat_id: str = Field(min_length=1, max_length=200)
+    agent_id: str = Field(min_length=1, max_length=200)
+    repo: str | None = Field(None, max_length=200)
+    branch: str | None = Field(None, max_length=500)
+    issue_ref: str | None = Field(None, max_length=2000)
+    status: str | None = Field(None, max_length=32,
+                             description="idle|working|blocked|done")
+    summary: str | None = Field(None, max_length=500, description="Journal note for the change")
+    metadata: dict = Field(default_factory=dict)
 
 
 class ReleaseRequest(BaseModel):

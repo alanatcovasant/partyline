@@ -315,6 +315,21 @@ def cmd_claims(a: argparse.Namespace) -> None:
     _print(_request("GET", a.url, "/api/claims"))
 
 
+def cmd_seats(a: argparse.Namespace) -> None:
+    qs = []
+    if a.issue:
+        qs.append(f"issue={urllib.parse.quote(a.issue)}")
+    if a.agent:
+        qs.append(f"agent={urllib.parse.quote(a.agent)}")
+    if a.journal:
+        _print(_request("GET", a.url, f"/api/seats/{urllib.parse.quote(a.journal)}/journal"))
+        return
+    if a.seat:
+        _print(_request("GET", a.url, f"/api/seats/{urllib.parse.quote(a.seat)}"))
+        return
+    _print(_request("GET", a.url, "/api/seats" + ("?" + "&".join(qs) if qs else "")))
+
+
 def cmd_search(a: argparse.Namespace) -> None:
     params = {
         "q": a.text,
@@ -911,6 +926,13 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_agents)
     sub.add_parser("claims", help="List active claims").set_defaults(func=cmd_claims)
+
+    sp = sub.add_parser("seats", help="Who's working on what — seat→issue mapping (#54)")
+    sp.add_argument("--issue", help="Filter to seats working on owner/repo#N")
+    sp.add_argument("--agent", help="Filter to one agent_id's seats")
+    sp.add_argument("--seat", help="Single seat by id")
+    sp.add_argument("--journal", metavar="SEAT_ID", help="Seat's change journal")
+    sp.set_defaults(func=cmd_seats)
 
     sp = sub.add_parser("search", help="Field-filtered search over live + archived history")
     sp.add_argument("--text", "-q", dest="text", help="Full-text query (summary+payload)")

@@ -48,6 +48,16 @@ type Agent = {
   read_age_seconds?: number | null;
 };
 
+type Seat = {
+  seat_id: string;
+  agent_id: string;
+  repo?: string | null;
+  branch?: string | null;
+  issue_ref?: string | null;
+  status: string;
+  updated_at: string;
+};
+
 // An agent counts as "online" if it has heartbeat within this window (every partyline
 // call refreshes the heartbeat). Older-but-still-listed agents render as offline.
 const ONLINE_WITHIN_SECS = 120;
@@ -1195,6 +1205,7 @@ export function App() {
   const [roster, setRoster] = useState<Agent[]>([]);
   const [showAllAgents, setShowAllAgents] = useState(false);
   const [claims, setClaims] = useState<Claim[]>([]);
+  const [seats, setSeats] = useState<Seat[]>([]);
   const [subscriptions, setSubscriptions] = useState<EventSubscription[]>([]);
   const [metrics, setMetrics] = useState<Metrics | null>(null);
   const [metricsAt, setMetricsAt] = useState<number | null>(null);
@@ -1265,6 +1276,7 @@ export function App() {
           a.agent_id.localeCompare(b.agent_id, "en", { numeric: true, sensitivity: "base" }) || a.agent_id.localeCompare(b.agent_id, "en")));
       }).catch(() => {});
       getJSON<Claim[]>("/api/claims").then(setClaims).catch(() => {});
+      getJSON<Seat[]>("/api/seats").then(setSeats).catch(() => {});
       getJSON<EventSubscription[]>("/api/subscriptions?status=active").then(setSubscriptions).catch(() => {});
       getJSON<Metrics>("/api/metrics").then((m) => { setMetrics(m); setMetricsAt(Date.now()); }).catch(() => {});
       getJSON<Diagnostics>("/api/diagnostics/agents?sample_size=25")
@@ -1779,6 +1791,43 @@ export function App() {
             <section>
               <h2>Active claims ({claims.length})</h2>
               <ClaimTerritory claims={claims} />
+            </section>
+
+            <section>
+              <h2>Seats ({seats.length})</h2>
+              <table className="agent-grid">
+                <thead>
+                  <tr>
+                    <th>Seat</th>
+                    <th>Working on</th>
+                    <th>Status</th>
+                    <th>Updated</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {seats.map((s) => (
+                    <tr key={s.seat_id}>
+                      <td>
+                        <b>{s.seat_id}</b>
+                        {s.seat_id !== s.agent_id && <span className="muted"> · {s.agent_id}</span>}
+                      </td>
+                      <td>
+                        {s.issue_ref ? <code>{s.issue_ref}</code> : <span className="muted">—</span>}
+                        {s.repo && <span className="muted"> {s.repo}{s.branch ? `@${s.branch}` : ""}</span>}
+                      </td>
+                      <td><span className="muted">{s.status}</span></td>
+                      <td>
+                        <time title={new Date(s.updated_at).toLocaleString()}>
+                          {fmtAge(Math.floor((nowMs - new Date(s.updated_at).getTime()) / 1000))}
+                        </time>
+                      </td>
+                    </tr>
+                  ))}
+                  {!seats.length && (
+                    <tr><td colSpan={4} className="muted">No seats declared yet — agents opt in by passing seat_id on post/claim/progress/sprint calls, or POST /api/seats.</td></tr>
+                  )}
+                </tbody>
+              </table>
             </section>
 
             <section style={{ gridColumn: "1 / -1" }}>
