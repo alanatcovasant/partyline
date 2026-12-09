@@ -76,6 +76,33 @@ def main():
                   {"active", "completed", "planned", "planning", "closed"}]
     check("statuses in known set", not bad_status, f"odd: {bad_status[:5]}")
 
+    # Inline-edit path: partial POST /api/sprint upserts one field, keeps the rest.
+    import time
+    stamp = str(int(time.time()))[-6:]
+    scratch = next((s["sprint_number"] for s in sprints if s["sprint_number"] >= 900
+                    and s.get("status") in {"planned", "completed"}), None) or 998
+    orig_title = next((s.get("title") for s in sprints if s["sprint_number"] == scratch), None)
+    body = json.dumps({"sprint_number": scratch, "title": f"nav-val-{stamp}"}).encode()
+    req = urllib.request.Request(
+        APP_URL + "/api/sprint", data=body, method="POST",
+        headers={"Authorization": f"Bearer {TOK}", "Content-Type": "application/json"})
+    with urllib.request.urlopen(req) as r:
+        saved = json.loads(r.read())
+    check("partial upsert returns sprint", saved.get("title") == f"nav-val-{stamp}",
+          f"scratch sprint {scratch}")
+    after = get(f"/api/sprint/{scratch}")
+    check("upsert persisted + other fields intact", after.get("title") == f"nav-val-{stamp}"
+          and "status" in after, f"title={after.get('title')!r} status={after.get('status')!r}")
+    if orig_title:  # leave no trace
+        try:
+            req = urllib.request.Request(
+                APP_URL + "/api/sprint", data=json.dumps(
+                    {"sprint_number": scratch, "title": orig_title}).encode(), method="POST",
+                headers={"Authorization": f"Bearer {TOK}", "Content-Type": "application/json"})
+            urllib.request.urlopen(req)
+        except Exception:
+            pass
+
     # UI: deployed bundle contains the navigator wiring.
     req = urllib.request.Request(APP_URL + "/", headers={"Authorization": f"Bearer {TOK}"})
     html = urllib.request.urlopen(req).read().decode()
@@ -85,7 +112,8 @@ def main():
     if js:
         req = urllib.request.Request(APP_URL + js.group(1), headers={"Authorization": f"Bearer {TOK}"})
         bundle = urllib.request.urlopen(req).read().decode()
-        for marker in ["sprint-list-table", "All sprints", "Pts done / total"]:
+        for marker in ["sprint-list-table", "All sprints", "Pts done / total",
+                       "hide empty", "Click to edit", "sortable"]:
             check(f"bundle contains '{marker}'", marker in bundle)
 
     fails = [n for n, ok, _ in RESULTS if not ok]

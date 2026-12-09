@@ -1135,6 +1135,36 @@ h2 button.link {
   font-style: italic;
 }
 
+.sprint-list-toolbar {
+  display: flex;
+  gap: 0.75rem;
+  align-items: center;
+  margin-bottom: 0.4rem;
+}
+
+.sprint-list-table th.sortable {
+  cursor: pointer;
+  user-select: none;
+}
+
+.sprint-list-table th.sortable:hover {
+  color: var(--fg);
+}
+
+.sprint-list-table tbody tr.saved {
+  background: rgba(16, 185, 129, 0.10);
+  outline: 1px solid rgba(16, 185, 129, 0.4);
+}
+
+.cell-edit {
+  cursor: text;
+  border-bottom: 1px dashed transparent;
+}
+
+.cell-edit:hover {
+  border-bottom-color: var(--muted);
+}
+
 .sprint-actions {
   display: flex;
   align-items: center;
