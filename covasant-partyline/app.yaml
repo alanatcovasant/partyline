@@ -21,4 +21,4 @@ env:
   # injected at every app start. When set, POST /api/webhooks/github requires a valid
   # X-Hub-Signature-256; without it the endpoint runs unverified (log + accept).
   - name: GITHUB_WEBHOOK_SECRET
-    valueFrom: "partyline/github-webhook-secret"
+    valueFrom: "github_webhook_secret"

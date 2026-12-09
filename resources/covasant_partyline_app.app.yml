@@ -35,3 +35,11 @@ resources:
             # database_id is hyphenated; the underlying PG dbname (PGDATABASE) is databricks_postgres.
             database: projects/partyline/branches/production/databases/databricks-postgres
             permission: CAN_CONNECT_AND_CREATE
+        # GitHub webhook HMAC secret (#51 tier 3b). The value lives in the `partyline`
+        # secret scope; the platform injects it at runtime as GITHUB_WEBHOOK_SECRET
+        # (app.yaml env valueFrom references this resource name).
+        - name: github_webhook_secret
+          secret:
+            scope: partyline
+            key: github-webhook-secret
+            permission: CAN_READ
