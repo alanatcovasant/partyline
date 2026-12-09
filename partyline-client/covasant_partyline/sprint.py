@@ -205,12 +205,70 @@ def command(args: argparse.Namespace) -> None:
 
     base_url = args.url
 
-    if args.action in ("activate", "close"):
-        sprint_num = args.sprint
-        cur = cli._request("GET", base_url, f"/api/sprint/{sprint_num}")
-        status = "active" if args.action == "activate" else "completed"
-        res = cli._request("POST", base_url, "/api/sprint", _sprint_body(cur, status=status))
+    if args.action == "activate":
+        cur = cli._request("GET", base_url, f"/api/sprint/{args.sprint}")
+        res = cli._request("POST", base_url, "/api/sprint", _sprint_body(cur, status="active"))
         _print_sprint(res)
+        return
+
+    if args.action == "close":
+        # Freezes the closeout snapshot (Say/Do, origins, closure quality) (#27).
+        res = cli._request("POST", base_url, f"/api/sprint/{args.sprint}/close")
+        print(json.dumps(res, indent=2, default=str))
+        return
+
+    if args.action == "create":
+        body = {
+            "sprint_number": args.sprint, "title": args.title or f"Sprint {args.sprint}",
+            "theme": args.theme, "start_date": args.start, "end_date": args.end,
+            "status": args.status, "capacity_days": args.capacity,
+            "target_points": args.target_points, "default_repo": args.repo,
+            "repos": [args.repo] if args.repo else [],
+        }
+        res = cli._request("POST", base_url, "/api/sprint", body)
+        _print_sprint(res)
+        return
+
+    if args.action == "goal":
+        sprint_num = args.sprint
+        if not sprint_num:
+            sprint_num = cli._request("GET", base_url, "/api/sprint/current")["sprint_number"]
+        if args.goal_action == "add":
+            body = {
+                "id": args.id, "title": args.title, "owner": args.owner,
+                "status": "planned",
+                "linked_issues": [int(x) for x in (args.issues or "").split(",") if x.strip()],
+            }
+            res = cli._request("POST", base_url, f"/api/sprint/{sprint_num}/goals", body)
+        else:  # update
+            body = {}
+            if args.status:
+                body["status"] = args.status
+            if args.note:
+                body["outcome_note"] = args.note
+            if args.issues:
+                body["linked_issues"] = [int(x) for x in args.issues.split(",") if x.strip()]
+            res = cli._request("PATCH", base_url, f"/api/sprint/{sprint_num}/goals/{args.id}", body)
+        print(json.dumps(res, indent=2, default=str))
+        return
+
+    if args.action == "rollover":
+        body = {"to_sprint": args.to_sprint, "close_source": args.close_source,
+                "activate": not args.no_activate, "title": args.title, "theme": args.theme}
+        res = cli._request("POST", base_url, f"/api/sprint/{args.sprint}/rollover", body)
+        print(json.dumps(res, indent=2, default=str))
+        return
+
+    if args.action == "retro":
+        sprint_num = args.sprint
+        if not sprint_num:
+            sprint_num = cli._request("GET", base_url, "/api/sprint/current")["sprint_number"]
+        if args.set:
+            res = cli._request("POST", base_url, f"/api/sprint/{sprint_num}/retro",
+                               json.loads(args.set))
+        else:
+            res = cli._request("GET", base_url, f"/api/sprint/{sprint_num}/retro")
+        print(json.dumps(res, indent=2, default=str))
         return
 
     if args.action == "goals":
@@ -431,8 +489,50 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     s_act.add_argument("sprint", type=int, help="Sprint number to activate")
 
     # close
-    s_close = sp.add_parser("close", help="Mark a sprint completed")
+    s_close = sp.add_parser("close", help="Close a sprint — freezes the closeout snapshot (#27)")
     s_close.add_argument("sprint", type=int, help="Sprint number to close")
+
+    # create
+    s_create = sp.add_parser("create", help="Create/update sprint metadata, theme, repos (#27)")
+    s_create.add_argument("sprint", type=int, help="Sprint number")
+    s_create.add_argument("--title", help="Sprint title")
+    s_create.add_argument("--theme", help="One-line narrative focus")
+    s_create.add_argument("--start", help="Start datetime (ISO)")
+    s_create.add_argument("--end", help="End datetime (ISO)")
+    s_create.add_argument("--status", default="planned", help="planned|active|completed")
+    s_create.add_argument("--capacity", type=float, help="Capacity days")
+    s_create.add_argument("--target-points", type=int, help="Planned point target")
+    s_create.add_argument("--repo", help="Primary repo (owner/name) in scope")
+
+    # goal add/update
+    s_goal = sp.add_parser("goal", help="Add or update a sprint goal (#27)")
+    gsub = s_goal.add_subparsers(dest="goal_action", required=True)
+    ga = gsub.add_parser("add", help="Add a goal")
+    ga.add_argument("--sprint", type=int, help="Sprint number (default: current)")
+    ga.add_argument("--id", help="Goal id (default: gN)")
+    ga.add_argument("--title", required=True)
+    ga.add_argument("--owner")
+    ga.add_argument("--issues", help="Comma-separated issue numbers to link")
+    gu = gsub.add_parser("update", help="Update a goal by id")
+    gu.add_argument("id", help="Goal id")
+    gu.add_argument("--sprint", type=int, help="Sprint number (default: current)")
+    gu.add_argument("--status", help="planned|in_progress|at_risk|achieved|partial|missed|deferred")
+    gu.add_argument("--note", help="Outcome note")
+    gu.add_argument("--issues", help="Comma-separated issue numbers to link")
+
+    # rollover
+    s_ro = sp.add_parser("rollover", help="Carry open items to another sprint as spillover (#27)")
+    s_ro.add_argument("sprint", type=int, help="Source sprint")
+    s_ro.add_argument("to_sprint", type=int, help="Target sprint")
+    s_ro.add_argument("--close-source", action="store_true", help="Close the source sprint")
+    s_ro.add_argument("--no-activate", action="store_true", help="Don't activate the target")
+    s_ro.add_argument("--title", help="Target sprint title")
+    s_ro.add_argument("--theme", help="Target sprint theme")
+
+    # retro
+    s_retro = sp.add_parser("retro", help="Show or update the retro record + derived metrics (#27)")
+    s_retro.add_argument("--sprint", type=int, help="Sprint number (default: current)")
+    s_retro.add_argument("--set", help="JSON to merge into retro {went_well, friction, action_items}")
 
     # goals
     s_goals = sp.add_parser("goals", help="Show or set sprint goals")

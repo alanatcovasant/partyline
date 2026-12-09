@@ -780,6 +780,19 @@ _MIGRATIONS = [
        )""",
     "CREATE INDEX IF NOT EXISTS idx_seat_journal_seat ON seat_journal (seat_id, created_at)",
     "CREATE INDEX IF NOT EXISTS idx_seats_issue ON seats (issue_ref) WHERE issue_ref IS NOT NULL",
+    # Sprint lifecycle expansion (#27): closeout snapshot, retro, planned points,
+    # milestones/builds, repo scope; spillover lineage columns on items.
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS target_points INTEGER",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS default_repo TEXT",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS repos JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS milestones JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS release_builds JSONB NOT NULL DEFAULT '[]'::jsonb",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS retro JSONB",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS closed_at TIMESTAMPTZ",
+    "ALTER TABLE sprints ADD COLUMN IF NOT EXISTS closeout_snapshot JSONB",
+    "ALTER TABLE sprint_items ADD COLUMN IF NOT EXISTS carried_from_sprint INTEGER",
+    "ALTER TABLE sprint_items ADD COLUMN IF NOT EXISTS carry_count INTEGER NOT NULL DEFAULT 0",
+    "CREATE INDEX IF NOT EXISTS idx_sprint_items_carry ON sprint_items (carry_count) WHERE carry_count > 0",
 ]
 
 
