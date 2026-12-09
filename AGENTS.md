@@ -319,8 +319,9 @@ Opt-in MCP: `cp .agents/mcp_config.json.example .agents/mcp_config.json` (gitign
 
 `partyline setup` writes `grok-pl`, `agy-pl`, `kimi-pl`, `cmdc-pl`, `cursor-agent-pl`, `devin-pl`, `genie-pl`, `cline-pl`, `muse-pl` and `opencode-pl` next to `claude-pl`/`codex-pl`. Each installs its
 hooks/plugin idempotently, then runs the CLI with your arguments untouched (`grok-pl --always-approve`).
-Only Muse Code and OpenCode currently have a real inbound push; the others surface mail when the
-agent next acts. Identity resolves from the nearest `.partyline/config.json`, as everywhere.
+Muse Code, OpenCode and Command Code have a real inbound push (session API / plugin / peer
+inbox); the others surface mail when the agent next acts. Identity resolves from the
+nearest `.partyline/config.json`, as everywhere.
 
 - **Grok**: a `Stop` hook in `~/.grok/hooks/partyline.json` (`check_unread`, `PARTYLINE_HOOK_FORMAT=grok_stop`)
   blocks the end of a turn when mail is addressed to you, and the block reason is fed back so the agent
@@ -358,7 +359,21 @@ config `repo` → origin-remote slug → directory name, so keep `"repo": "owner
   addressed mail as `reason`. The snake-case `stop_hook_active` retry guard and message
   deduplication prevent repeated follow-ups. Hooks resolve identity from the nearest
   `.partyline/config.json`. Invalid settings are left untouched and reported at launch.
-  This provides context at session start and turn completion; it does not wake an idle session.
+
+  **Push channel (#50, verified on command-code 1.95.0):** cmdc DOES have a persistent
+  session channel — every live session registers `~/.commandcode/peers/<endpointId>.json`
+  (`pid`, `sessionId`, `messageable`, `inbound: auto|accept|hold|refuse`, `state`) and
+  consumes `~/.commandcode/inbox/<endpointId>/{tmp,new,cur,acks,rejected}`. Dropping a
+  peer-message into `new/` delivers it into the running TUI; `delivery:"follow-up"`
+  queues behind an active turn and fires on idle (`"steer"` would interrupt it).
+  `cmdc-pl` therefore holds a Partyline SSE watcher (`cmdc_runner`, like `muse-pl`) that
+  resolves its own peer record by child pid + cwd and pushes each addressed message into
+  the inbox with an ack instruction. Message schema (from the shipped dist, TG.safeParse):
+  `{schema:1, msgId:/^m_[0-9a-z]{8,12}[0-9a-f]{8}$/, from:{endpointId,sessionId,name,cwd,
+  gitBranch?,repoRoot?,permissionMode?}, to:{endpointId,sessionId}, delivery, expectReply,
+  replyTo?, chain:{id,hops}, body, sentAt}` — written `tmp/<id>-<rand>` then renamed to
+  `new/<id>.json`. Headless (`-p`) and subcommand invocations get no watcher; without a
+  TUI the Stop hook remains the delivery path. Logs: `~/.partyline/cmdc-pl.log`.
   Hook contract: https://commandcode.ai/docs/hooks.
 
 - **Devin** (`devin-pl`): launches `devin` with arguments untouched, e.g.
