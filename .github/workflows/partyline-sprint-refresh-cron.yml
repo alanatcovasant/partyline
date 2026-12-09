@@ -1,0 +1,42 @@
+# Scheduled caller for the reusable sprint-refresh workflow (#49, tier-2 batch sync).
+#
+# Every 30 min: drains the sprint_refresh_queue (claims/releases/events/mentions
+# enqueue refs signal-driven) so the Sprint tab tracks GitHub without waiting on
+# agents. Hourly full sweep at :45 covers whatever the queue missed.
+#
+# Other repos (e.g. covasant/Aura) install their own caller — see the header of
+# .github/workflows/partyline-sprint-refresh.yml for the uses:+secrets snippet.
+
+name: Partyline Sprint Refresh (scheduled)
+
+on:
+  schedule:
+    - cron: "*/30 * * * *"   # drain the queue
+    - cron: "45 * * * *"     # hourly full-board sweep
+  workflow_dispatch:
+    inputs:
+      sweep:
+        description: "Sweep every board item instead of only queued refs"
+        required: false
+        default: "false"
+        type: string
+      sprint:
+        description: "Restrict to one sprint number"
+        required: false
+        default: ""
+        type: string
+
+jobs:
+  drain:
+    uses: ./.github/workflows/partyline-sprint-refresh.yml
+    secrets: inherit
+    with:
+      sweep: ${{ inputs.sweep || 'false' }}
+      sprint: ${{ inputs.sprint || '' }}
+
+  sweep:
+    if: github.event_name == 'schedule' && github.event.schedule == '45 * * * *'
+    uses: ./.github/workflows/partyline-sprint-refresh.yml
+    secrets: inherit
+    with:
+      sweep: "true"

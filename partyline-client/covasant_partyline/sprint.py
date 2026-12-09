@@ -394,7 +394,18 @@ def command(args: argparse.Namespace) -> None:
                 res = cli._request("POST", base_url, f"/api/sprint/{snum}/github-sync", {"items": snaps})
                 totals["applied"] += res.get("applied", 0)
                 totals["skipped"] += res.get("skipped", 0)
-        print(json.dumps({"refs": len(refs), **totals}, indent=2))
+        # Post-drain audit (#49): reconcile each touched sprint so anomalies
+        # (PASS-unpromoted, missing stamps/evidence) surface with the run.
+        reconcile: dict[int, dict] = {}
+        for snum in {k[0] for k in groups}:
+            try:
+                r = cli._request("POST", base_url, f"/api/sprint/{snum}/reconcile")
+                if r.get("anomalies_count"):
+                    reconcile[snum] = {"anomalies_count": r["anomalies_count"],
+                                       "anomalies": r.get("anomalies", [])[:20]}
+            except Exception:
+                pass
+        print(json.dumps({"refs": len(refs), **totals, "reconcile": reconcile}, indent=2))
         return
 
     if args.action == "reconcile":

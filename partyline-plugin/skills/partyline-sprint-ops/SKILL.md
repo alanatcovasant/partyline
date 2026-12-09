@@ -106,6 +106,25 @@ Quote committed closure for plan delivery; a total including `touched` understat
 > Stuck? `partyline work release --issue o/r#<num>` gives it back.
 > 404 means nothing ready *on the board* — check `queue audit`, not the issue list.
 
+## Keeping the board synced with GitHub (#44/#49)
+
+Two tiers keep `sprint_items` matching GitHub:
+
+- **Incremental (automatic).** Claims, releases, `owner/repo#N` mentions in messages, and
+  every `record-event` enqueue the ref into `sprint_refresh_queue`. Nothing to do.
+- **Batch (manual or scheduled).** `partyline sprint refresh` drains the queue (or
+  `--all` sweeps the whole board), pushes `gh`-observed state/labels/assignees/merged-PRs
+  through `github-sync` (forward-only — never regresses a stage or erases PASS evidence),
+  then runs `reconcile` per touched sprint and reports anomalies.
+- **Scheduled.** `.github/workflows/partyline-sprint-refresh-cron.yml` drains every 30 min
+  and sweeps hourly in this repo. To cover another repo (e.g. covasant/Aura), add a caller
+  there calling `alanatcovasant/partyline/.github/workflows/partyline-sprint-refresh.yml@develop`
+  with the Partyline SP secrets — snippet in that workflow's header.
+
+Run `partyline sprint refresh` after significant merged/closed work so the Sprint tab
+reflects it before the next cron tick; run `partyline sprint reconcile --sprint N` to
+audit drift (PASS-unpromoted, missing stamps/evidence).
+
 ## Gotchas
 
 - **`sprint current` = the active sprint whose `[start,end)` window contains now()**
