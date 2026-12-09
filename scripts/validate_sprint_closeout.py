@@ -23,6 +23,8 @@ if not TOKEN:
     TOKEN = json.loads(out)["access_token"]
 
 FAILURES = []
+RUN = os.getenv("V_RUN", str(int(__import__("time").time())))
+GID = f"g_v27_{RUN}"
 
 
 def req(method, path, body=None, expect=200):
@@ -55,17 +57,17 @@ for n in (998, 999):
 
 # 1. Goal add (positive)
 st, r = req("POST", "/api/sprint/998/goals",
-            {"id": "g_v27", "title": "validator goal", "owner": "validate_27",
+            {"id": GID, "title": "validator goal", "owner": "validate_27",
              "linked_issues": []})
-check("goal add returns 200", st == 200 and r.get("goal", {}).get("id") == "g_v27", f"{st} {r}")
+check("goal add returns 200", st == 200 and r.get("goal", {}).get("id") == GID, f"{st} {r}")
 
 # 2. Goal add duplicate id (negative → 409)
 st, _ = req("POST", "/api/sprint/998/goals",
-            {"id": "g_v27", "title": "dup"})
+            {"id": GID, "title": "dup"})
 check("duplicate goal id rejected 409", st == 409, f"got {st}")
 
 # 3. Goal update (positive)
-st, r = req("PATCH", "/api/sprint/998/goals/g_v27",
+st, r = req("PATCH", f"/api/sprint/998/goals/{GID}",
             {"status": "achieved", "outcome_note": "validator"})
 check("goal update sets status", st == 200 and r.get("goal", {}).get("status") == "achieved",
       f"{st} {r}")
@@ -114,7 +116,7 @@ check("close unknown sprint 404", st == 404, f"got {st}")
 st, r = req("GET", "/api/sprint/998/summary")
 gp = (r or {}).get("goal_progress") or []
 check("summary carries goal_progress", st == 200
-      and any(g.get("id") == "g_v27" for g in gp), f"{gp}")
+      and any(g.get("id") == GID for g in gp), f"{gp}")
 
 print(f"\n{'ALL PASS' if not FAILURES else 'FAILURES: ' + ', '.join(FAILURES)}")
 sys.exit(1 if FAILURES else 0)
