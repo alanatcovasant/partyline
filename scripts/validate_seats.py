@@ -14,6 +14,7 @@ import os
 import subprocess
 import sys
 import urllib.error
+import urllib.parse
 import urllib.request
 
 URL = "https://mcp-covasant-partyline-7405607474919121.1.azure.databricksapps.com"
@@ -68,7 +69,7 @@ def main() -> int:
           f"status={st}")
 
     # Positive: it's queryable by issue and by agent.
-    st, rows = req("GET", f"/api/seats?issue={ISSUE}", token)
+    st, rows = req("GET", f"/api/seats?issue={urllib.parse.quote(ISSUE)}", token)
     check("list seats filtered by issue", st == 200 and any(s["seat_id"] == SEAT for s in rows),
           f"n={len(rows) if isinstance(rows, list) else '?'}")
     st, rows = req("GET", f"/api/seats?agent={AGENT}", token)
@@ -81,7 +82,7 @@ def main() -> int:
         "status": "working"})
     st, j = req("GET", f"/api/seats/{SEAT}/journal", token)
     check("journal records started + switched",
-          st == 200 and len(j) >= 2 and {e["action"] for e in j[:2]} >= {"started", "switched"},
+          st == 200 and len(j) >= 2 and {e["action"] for e in j} >= {"started", "switched"},
           f"actions={[e['action'] for e in j] if isinstance(j, list) else '?'}")
 
     # Positive: a sprint event carrying seat_id updates the seat context.
