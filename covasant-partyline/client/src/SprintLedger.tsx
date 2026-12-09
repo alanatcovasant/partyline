@@ -80,7 +80,7 @@ const ORIGIN_CONFIG: Record<string, { label: string; badgeClass: string; color: 
   touched: { label: "Touched (Unplanned)", badgeClass: "origin-touched", color: "#a855f7" },
 };
 
-export function SprintLedger() {
+export function SprintLedger({ onEditSprint }: { onEditSprint?: (n: number) => void }) {
   const [sprintNumber, setSprintNumber] = useState<number>(18);
   const [sprints, setSprints] = useState<any[]>([]);
   const [currentNumber, setCurrentNumber] = useState<number | null>(null);
@@ -320,6 +320,16 @@ export function SprintLedger() {
             >
               📄 View Markdown
             </a>
+            {onEditSprint && (
+              <button
+                type="button"
+                className="btn-secondary"
+                onClick={() => onEditSprint(sprintNumber)}
+                title="Edit this sprint in Sprint Admin"
+              >
+                ✏️ Edit
+              </button>
+            )}
             <a
               href={`/api/sprint/${sprintNumber}/render?format=marp`}
               target="_blank"

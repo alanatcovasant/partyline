@@ -23,8 +23,8 @@ type Sprint = {
   metadata?: Record<string, any>;
 };
 
-export function SprintAdmin() {
-  const [sprintNumber, setSprintNumber] = useState<number>(18);
+export function SprintAdmin({ initialSprint }: { initialSprint?: number | null }) {
+  const [sprintNumber, setSprintNumber] = useState<number>(initialSprint ?? 18);
   const [sprint, setSprint] = useState<Sprint | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
@@ -32,6 +32,7 @@ export function SprintAdmin() {
   const [saveMsg, setSaveMsg] = useState("");
   const [currentNumber, setCurrentNumber] = useState<number | null>(null);
   const [maxSprint, setMaxSprint] = useState(0);
+  const [listReload, setListReload] = useState(0);
 
   // Form fields
   const [title, setTitle] = useState("");
@@ -84,11 +85,19 @@ export function SprintAdmin() {
     fetchSprint(sprintNumber);
   }, [sprintNumber]);
 
+  // Cross-tab navigation: the ledger's "✏️ Edit" hands us a sprint number.
+  useEffect(() => {
+    if (initialSprint != null) setSprintNumber(initialSprint);
+  }, [initialSprint]);
+
   useEffect(() => {
     fetch("/api/sprint/current")
       .then((r) => (r.ok ? r.json() : null))
       .then((cur) => {
-        if (cur?.sprint_number) setCurrentNumber(cur.sprint_number);
+        if (cur?.sprint_number) {
+          setCurrentNumber(cur.sprint_number);
+          if (initialSprint == null) setSprintNumber(cur.sprint_number);
+        }
       })
       .catch(() => {});
     fetch("/api/sprints")
@@ -134,6 +143,7 @@ export function SprintAdmin() {
       const data = await res.json();
       setSaveMsg("Saved successfully.");
       setSprint(data);
+      setListReload((v) => v + 1);
     } catch (e) {
       setSaveMsg(`Save failed: ${String(e)}`);
     } finally {
@@ -178,7 +188,7 @@ export function SprintAdmin() {
         </button>
       </div>
 
-      <SprintList selected={sprintNumber} currentNumber={currentNumber} onSelect={setSprintNumber} />
+      <SprintList selected={sprintNumber} currentNumber={currentNumber} onSelect={setSprintNumber} reload={listReload} />
 
       {error && <div style={{ color: "red", margin: "0.5rem 0" }}>{error}</div>}
 

@@ -1157,6 +1157,7 @@ export function App() {
     } catch {}
     return "stream";
   });
+  const [adminSprint, setAdminSprint] = useState<number | null>(null);
   const [vqCounts, setVqCounts] = useState<VqCounts>({
     total: 0,
     validated: 0,
@@ -1593,7 +1594,7 @@ export function App() {
               className={subTab === "sprint" ? "active" : ""}
               onClick={() => handleSelectSubTab("sprint")}
             >
-              🏃 Sprint 18 Ledger
+              🏃 Sprint Ledger
             </button>
             <button
               type="button"
@@ -1661,10 +1662,15 @@ export function App() {
         )}
 
         {subTab === "sprint" && (
-          <SprintLedger />
+          <SprintLedger
+            onEditSprint={(n) => {
+              setAdminSprint(n);
+              handleSelectSubTab("admin");
+            }}
+          />
         )}
         {subTab === "admin" && (
-          <SprintAdmin />
+          <SprintAdmin initialSprint={adminSprint} />
         )}
 
         {subTab === "standup" && (
