@@ -243,9 +243,30 @@ def get_sprint(sprint_number: int) -> dict[str, Any] | None:
 
 
 def list_all_sprints() -> list[dict[str, Any]]:
+    """All sprints + per-sprint board rollups in one query — powers the sprint
+    navigator (status, window, items, delivered/open points, goal count)."""
     with db.get_pool().connection() as conn:
         rows = conn.execute(
-            "SELECT * FROM sprints ORDER BY sprint_number DESC"
+            """SELECT s.*,
+                      COALESCE(a.item_count, 0) AS item_count,
+                      COALESCE(a.open_points, 0) AS open_points,
+                      COALESCE(a.closed_points, 0) AS closed_points,
+                      COALESCE(a.total_points, 0) AS total_points,
+                      COALESCE(a.open_items, 0) AS open_items,
+                      COALESCE(a.closed_items, 0) AS closed_items
+                 FROM sprints s
+                 LEFT JOIN (
+                     SELECT sprint_number,
+                            count(*) AS item_count,
+                            sum(points) FILTER (WHERE stage NOT IN ('2','2b')) AS open_points,
+                            sum(points) FILTER (WHERE stage IN ('2','2b')) AS closed_points,
+                            sum(points) AS total_points,
+                            count(*) FILTER (WHERE stage NOT IN ('2','2b')) AS open_items,
+                            count(*) FILTER (WHERE stage IN ('2','2b')) AS closed_items
+                       FROM sprint_items
+                      GROUP BY sprint_number
+                 ) a ON a.sprint_number = s.sprint_number
+                ORDER BY s.sprint_number DESC"""
         ).fetchall()
         return [dict(r) for r in rows]
 

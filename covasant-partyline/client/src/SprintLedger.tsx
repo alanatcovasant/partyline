@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
+import { SprintList } from "./SprintList";
 
 export type SprintGoal = {
   id?: string | null;
@@ -82,6 +83,8 @@ const ORIGIN_CONFIG: Record<string, { label: string; badgeClass: string; color: 
 export function SprintLedger() {
   const [sprintNumber, setSprintNumber] = useState<number>(18);
   const [sprints, setSprints] = useState<any[]>([]);
+  const [currentNumber, setCurrentNumber] = useState<number | null>(null);
+  const [showSprintList, setShowSprintList] = useState(false);
   const [summary, setSummary] = useState<SprintSummary | null>(null);
   const [items, setItems] = useState<SprintItem[]>([]);
   const [loading, setLoading] = useState(true);
@@ -143,7 +146,10 @@ export function SprintLedger() {
     fetch("/api/sprint/current")
       .then((r) => (r.ok ? r.json() : null))
       .then((cur) => {
-        if (cur?.sprint_number) setSprintNumber(cur.sprint_number);
+        if (cur?.sprint_number) {
+          setSprintNumber(cur.sprint_number);
+          setCurrentNumber(cur.sprint_number);
+        }
       })
       .catch(() => {});
     fetch("/api/sprints")
@@ -230,6 +236,14 @@ export function SprintLedger() {
                   <option value={sprintNumber}>Sprint {sprintNumber}</option>
                 )}
               </select>
+              <button
+                className="btn-secondary"
+                style={{ padding: "0.15rem 0.55rem", fontSize: "0.8rem" }}
+                onClick={() => setShowSprintList((v) => !v)}
+                title="Browse all sprints"
+              >
+                {showSprintList ? "Hide sprints ▲" : "All sprints ▾"}
+              </button>
               <h2 style={{ margin: 0 }}>{summary?.sprint.title || `Sprint ${sprintNumber} Operational Ledger`}</h2>
               <span className={`status-pill status-pill-${summary?.sprint.status === "active" ? "active" : "closed"}`}>
                 {summary?.sprint.status === "active" ? "● Active" : `○ ${summary?.sprint.status || ""}`}
@@ -243,6 +257,18 @@ export function SprintLedger() {
             <p className="muted" style={{ margin: "0.3rem 0 0" }}>
               Live operational system of record. Replaces mutable Git tracking docs; projections update automatically from agent events.
             </p>
+            {showSprintList && (
+              <div style={{ margin: "0.6rem 0" }}>
+                <SprintList
+                  selected={sprintNumber}
+                  currentNumber={currentNumber}
+                  onSelect={(n) => {
+                    setSprintNumber(n);
+                    setShowSprintList(false);
+                  }}
+                />
+              </div>
+            )}
             {(summary?.sprint.start_date || summary?.sprint.end_date || summary?.sprint.capacity_days) && (
               <div className="muted" style={{ margin: "0.3rem 0 0", fontSize: "0.85em" }}>
                 {summary?.sprint.start_date && <span>Start: {new Date(summary.sprint.start_date).toLocaleDateString()} </span>}
