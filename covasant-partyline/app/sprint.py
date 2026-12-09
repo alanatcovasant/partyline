@@ -92,8 +92,18 @@ class SprintItemSnapshot(BaseModel):
     points: int | None = None
 
 
+class SprintGitHubSyncFailed(BaseModel):
+    repo: str
+    issue_number: int
+    error: str = "fetch failed"
+
+
 class SprintGitHubSync(BaseModel):
     items: list[SprintItemSnapshot] = Field(default_factory=list)
+    # Fetch failures reported by the drainer (#51/#78): tracked per ref; refs that
+    # can't ever resolve (no owner/repo form) or fail 3x are marked state='dead'
+    # so they stop poisoning every drain.
+    failed: list[SprintGitHubSyncFailed] = Field(default_factory=list)
 
 
 class SprintSeedBatch(BaseModel):
@@ -598,14 +608,83 @@ def _serialize_item(r: dict[str, Any]) -> dict[str, Any]:
     return d
 
 
-def list_refresh_queue(pending: bool = True, limit: int = 500) -> list[dict[str, Any]]:
+# Refresh TTLs by activity tier (#51): actively-worked items re-read GitHub often;
+# idle ones only daily. Anything past its TTL is flagged github_stale and re-enqueued.
+_TIER_SQL = """CASE
+        WHEN i.updated_at > now() - interval '24 hours' OR i.stage IN ('1a', '1b') THEN interval '15 minutes'
+        WHEN i.updated_at > now() - interval '7 days' THEN interval '2 hours'
+        ELSE interval '24 hours'
+    END"""
+
+
+def mark_github_stale() -> int:
+    """Flag sprint_items whose cached GitHub data aged past their activity-tier TTL
+    and enqueue them for refresh (#51 tier 1 + 2). Returns items marked."""
     with db.get_pool().connection() as conn:
-        where = "WHERE state = 'pending'" if pending else ""
         rows = conn.execute(
-            f"SELECT * FROM sprint_refresh_queue {where} ORDER BY requested_at LIMIT %s",
+            f"""UPDATE sprint_items i SET github_stale = true
+                 WHERE NOT i.github_stale AND i.stage NOT IN ('2', '2b')
+                   AND (i.github_refresh_at IS NULL
+                        OR i.github_refresh_at < now() - {_TIER_SQL})
+                 RETURNING i.sprint_number, i.repo, i.issue_number""",
+        ).fetchall()
+        for r in rows:
+            conn.execute(
+                """INSERT INTO sprint_refresh_queue (sprint_number, repo, issue_number, reason, source)
+                      VALUES (%s, %s, %s, 'ttl-stale', 'ttl-scan')
+                      ON CONFLICT (sprint_number, repo, issue_number) DO UPDATE
+                        SET state = 'pending', reason = 'ttl-stale', requested_at = now()
+                      WHERE sprint_refresh_queue.state NOT IN ('pending', 'dead')""",
+                (r["sprint_number"], r["repo"], r["issue_number"]),
+            )
+        conn.commit()
+        return len(rows)
+
+
+def list_refresh_queue(pending: bool = True, limit: int = 500, mark_stale: bool = True) -> list[dict[str, Any]]:
+    if mark_stale and pending:
+        try:
+            mark_github_stale()
+        except Exception:
+            pass  # stale scan is best-effort; never block the drain
+    with db.get_pool().connection() as conn:
+        where = "WHERE q.state = 'pending'" if pending else ""
+        # Active-tier items drain first, then requested_at order (#51 tier 2 priority).
+        rows = conn.execute(
+            f"""SELECT q.* FROM sprint_refresh_queue q
+                  LEFT JOIN sprint_items i
+                    ON i.sprint_number = q.sprint_number AND lower(i.repo) = lower(q.repo)
+                   AND i.issue_number = q.issue_number
+                  {where}
+                  ORDER BY
+                    CASE WHEN i.updated_at > now() - interval '24 hours' OR i.stage IN ('1a','1b') THEN 0
+                         WHEN i.updated_at > now() - interval '7 days' THEN 1 ELSE 2 END,
+                    q.requested_at
+                  LIMIT %s""",
             (limit,),
         ).fetchall()
         return [dict(r) for r in rows]
+
+
+def enqueue_refresh_for_issue(repo: str, issue_number: int, reason: str, source: str) -> int:
+    """Enqueue a refresh signal for every sprint board holding repo#issue (#51/3a+3b)."""
+    with db.get_pool().connection() as conn:
+        rows = conn.execute(
+            "SELECT DISTINCT sprint_number FROM sprint_items WHERE lower(repo) = lower(%s) AND issue_number = %s",
+            (repo, issue_number),
+        ).fetchall()
+        for r in rows:
+            conn.execute(
+                """INSERT INTO sprint_refresh_queue (sprint_number, repo, issue_number, reason, source)
+                      VALUES (%s, %s, %s, %s, %s)
+                      ON CONFLICT (sprint_number, repo, issue_number) DO UPDATE
+                        SET state = 'pending', reason = EXCLUDED.reason, source = EXCLUDED.source,
+                            requested_at = now()
+                      WHERE sprint_refresh_queue.state NOT IN ('pending', 'dead')""",
+                (r["sprint_number"], repo, issue_number, reason, source),
+            )
+        conn.commit()
+        return len(rows)
 
 
 def github_sync(sprint_number: int, body: SprintGitHubSync) -> dict[str, Any]:
@@ -652,6 +731,7 @@ def github_sync(sprint_number: int, body: SprintGitHubSync) -> dict[str, Any]:
                 """UPDATE sprint_items
                       SET stage = %s, owner = %s, prs = %s::jsonb, points = %s,
                           metadata = metadata || %s::jsonb,
+                          github_refresh_at = now(), github_stale = false,
                           last_touched_at = now(), updated_at = now()
                     WHERE id = %s""",
                 (stage, owner, json.dumps(prs), points,
@@ -666,8 +746,22 @@ def github_sync(sprint_number: int, body: SprintGitHubSync) -> dict[str, Any]:
                 (sprint_number, snap.repo, snap.issue_number),
             )
             applied += 1
+        dead = 0
+        for f in body.failed:
+            # Bare repo names (no owner/) can never resolve via gh — kill at once (#78).
+            unresolvable = "/" not in (f.repo or "")
+            conn.execute(
+                """UPDATE sprint_refresh_queue
+                      SET attempts = attempts + 1, last_attempt_at = now(), last_error = %s,
+                          state = CASE WHEN %s OR attempts + 1 >= 3 THEN 'dead' ELSE state END
+                    WHERE sprint_number = %s AND repo = %s AND issue_number = %s
+                      AND state = 'pending'""",
+                (f.error[:500], unresolvable, sprint_number, f.repo, f.issue_number),
+            )
+            if unresolvable:
+                dead += 1
         conn.commit()
-    return {"applied": applied, "skipped": skipped}
+    return {"applied": applied, "skipped": skipped, "failed": len(body.failed), "dead": dead}
 
 
 def seed_items(batch: SprintSeedBatch) -> dict[str, Any]:

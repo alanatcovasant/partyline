@@ -17,3 +17,8 @@ env:
     value: "projects/partyline/branches/production/endpoints/primary"
   - name: PARTYLINE_PRESENCE_IDLE
     value: "86400"
+  # GitHub webhook HMAC secret (#51 tier 3b): stored in the `partyline` secret scope,
+  # injected at every app start. When set, POST /api/webhooks/github requires a valid
+  # X-Hub-Signature-256; without it the endpoint runs unverified (log + accept).
+  - name: GITHUB_WEBHOOK_SECRET
+    valueFrom: "partyline/github-webhook-secret"

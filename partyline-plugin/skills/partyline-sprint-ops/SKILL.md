@@ -125,6 +125,25 @@ Run `partyline sprint refresh` after significant merged/closed work so the Sprin
 reflects it before the next cron tick; run `partyline sprint reconcile --sprint N` to
 audit drift (PASS-unpromoted, missing stamps/evidence).
 
+### Three-tier sync (#51)
+
+- **Tier 1 — cache TTL.** `sprint_items.github_refresh_at` stamps each applied snapshot;
+  when it ages past the item's activity tier (active <24h: 15min · recent <7d: 2h ·
+  idle: 24h) it's flagged `github_stale` and auto-enqueued. Items still fresh are never
+  re-fetched — agents shouldn't re-validate them either.
+- **Tier 2 — tiered batch.** `sprint refresh` drains pending refs ordered
+  active → recent → idle, so hot items land first.
+- **Tier 3a — external bus.** `POST /api/events` with `event_type=github.*`, `repo`,
+  and `attributes.issue_number` enqueues a refresh for every sprint holding the ref —
+  any tool (underwright, CI) can fire-and-forget.
+- **Tier 3b — GitHub webhook (push).** `POST /api/webhooks/github` verifies
+  `X-Hub-Signature-256` against `GITHUB_WEBHOOK_SECRET` (Databricks secret
+  `partyline/github-webhook-secret`, app.yaml `valueFrom`) and enqueues issues/PR/push
+  refs. Repo hook: GitHub → repo Settings → Webhooks (id 722801117 on this repo).
+- **Poison refs (#78).** Fetch failures report back via `github-sync`'s `failed` list;
+  refs that can never resolve (bare repo name, no `owner/`) or fail 3× go `state='dead'`
+  and stop re-pending on new signals.
+
 ## Gotchas
 
 - **`sprint current` = the active sprint whose `[start,end)` window contains now()**
