@@ -622,6 +622,43 @@ async def create_or_update_sprint(
     return await run_in_threadpool(sprint.create_or_update_sprint, body)
 
 
+@mcp.tool()
+async def update_seat(
+    seat_id: str,
+    agent_id: str,
+    repo: str | None = None,
+    branch: str | None = None,
+    issue_ref: str | None = None,
+    status: str | None = None,
+    summary: str | None = None,
+    metadata: dict | None = None,
+) -> dict:
+    """Declare/update this working session's current work context (#54).
+
+    A seat is one terminal/IDE/agent instance — defaults to agent_id as seat_id.
+    Journals the change; identical context only bumps updated_at.
+    """
+    return await run_in_threadpool(
+        db.upsert_seat, seat_id, agent_id, repo, branch, issue_ref, status, summary, metadata)
+
+
+@mcp.tool()
+async def get_seat(seat_id: str) -> dict:
+    """A seat's current work context. Returns an error dict when unknown."""
+    row = await run_in_threadpool(db.get_seat, seat_id)
+    if not row:
+        return {"error": "seat_not_found", "seat_id": seat_id}
+    return row
+
+
+@mcp.tool()
+async def list_seats(issue: str | None = None, agent: str | None = None,
+                     limit: int = 500) -> list[dict]:
+    """Who's working on what right now — all seats, optionally filtered by
+    issue ref (owner/repo#N) or agent_id."""
+    return await run_in_threadpool(db.list_seats, issue, agent, limit)
+
+
 @mcp.prompt()
 def onboard_me(agent_id: str, owner: str = "", repo: str = "") -> str:
     """Walk this agent through joining the Partyline for the first time."""

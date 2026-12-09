@@ -29,6 +29,7 @@ from .models import (
     PostMessage,
     RegisterAgent,
     ReleaseRequest,
+    SeatUpsert,
     UpdateAgentRuntime,
 )
 from .targets import infer_resource_type
@@ -43,9 +44,11 @@ log = logging.getLogger("partyline.rest")
 @router.post("/progress")
 async def record_progress(body: progress.ProgressUpdate, request: Request) -> dict:
     try:
-        return await run_in_threadpool(progress.record, body, await resolve_author(request))
+        out = await run_in_threadpool(progress.record, body, await resolve_author(request))
     except ValueError as exc:
         raise HTTPException(409, str(exc))
+    _seat_touch(body.agent_id, body.seat_id, None, body.branch, body.issue_ref)
+    return out
 
 
 @router.get("/progress")
@@ -220,7 +223,10 @@ async def sprint_create(body: sprint.SprintCreate) -> dict:
 
 @router.post("/sprint/{sprint_number}/events")
 async def sprint_record_event(sprint_number: int, body: sprint.SprintEventCreate) -> dict:
-    return await run_in_threadpool(sprint.record_event, sprint_number, body)
+    out = await run_in_threadpool(sprint.record_event, sprint_number, body)
+    _seat_touch(body.agent_id, body.seat_id, body.repo, None,
+                f"{body.repo}#{body.issue_number}")
+    return out
 
 
 @router.get("/sprint/{sprint_number}/events")
@@ -286,6 +292,50 @@ async def sprint_github_sync(sprint_number: int, body: sprint.SprintGitHubSync) 
 @router.post("/sprint/{sprint_number}/reconcile")
 async def sprint_reconcile(sprint_number: int) -> dict:
     return await run_in_threadpool(sprint.reconcile, sprint_number)
+
+
+# Seats (#54): who's working on what right now.
+
+@router.post("/seats")
+async def seat_upsert(body: SeatUpsert) -> dict:
+    return await run_in_threadpool(
+        db.upsert_seat, body.seat_id, body.agent_id, body.repo, body.branch,
+        body.issue_ref, body.status, body.summary, body.metadata)
+
+
+@router.get("/seats")
+async def seats_list(
+    issue: str | None = None,
+    agent: str | None = None,
+    limit: int = Query(500, ge=1, le=5000),
+) -> list[dict]:
+    return await run_in_threadpool(db.list_seats, issue, agent, limit)
+
+
+@router.get("/seats/{seat_id}")
+async def seat_get(seat_id: str) -> dict:
+    row = await run_in_threadpool(db.get_seat, seat_id)
+    if not row:
+        raise HTTPException(404, f"seat {seat_id} not found")
+    return row
+
+
+@router.get("/seats/{seat_id}/journal")
+async def seat_journal(seat_id: str, limit: int = Query(100, ge=1, le=1000)) -> list[dict]:
+    return await run_in_threadpool(db.seat_journal, seat_id, limit)
+
+
+def _seat_touch(agent_id: str | None, seat_id: str | None, repo: str | None,
+                branch: str | None, issue_ref: str | None) -> None:
+    """Best-effort seat context update from an interaction carrying seat_id.
+    Never breaks the primary write."""
+    if not agent_id:
+        return
+    try:
+        db.upsert_seat(seat_id or agent_id, agent_id, repo=repo, branch=branch,
+                       issue_ref=issue_ref)
+    except Exception:
+        log.warning("seat update failed seat_id=%s", seat_id or agent_id, exc_info=True)
 
 
 @router.get("/health")
@@ -475,6 +525,7 @@ async def post_message(body: PostMessage, request: Request) -> dict:
         body.branch,
         len(row.get("delivery_warnings") or []),
     )
+    _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.issue_ref)
     return row
 
 
@@ -618,6 +669,8 @@ async def claim_resource(body: ClaimRequest) -> dict:
         acquired,
         ttl,
     )
+    if acquired:
+        _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.resource_path)
     return {"acquired": acquired, "claim": claim}
 
 
@@ -645,6 +698,8 @@ async def claim_work_item(body: ClaimWorkItemRequest) -> dict:
         acquired,
         blocker.get("agent_id") if blocker else None,
     )
+    if acquired:
+        _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.work_item)
     return {"acquired": acquired, "claims": claims, "blocker": blocker}
 
 

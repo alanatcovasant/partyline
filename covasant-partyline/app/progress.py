@@ -18,6 +18,7 @@ class ProgressUpdate(BaseModel):
     workdir: str | None = Field(None, max_length=2000)
     branch: str | None = Field(None, max_length=500)
     issue_ref: str | None = Field(None, max_length=2000)
+    seat_id: str | None = Field(None, max_length=200)
     next_action: str | None = Field(None, max_length=500)  # what a resuming agent should do first
 
     @field_validator("folder", "summary", "agent_id", mode="before")

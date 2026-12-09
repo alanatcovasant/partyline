@@ -46,6 +46,7 @@ class SprintEventCreate(BaseModel):
     repo: str = Field(min_length=1, max_length=200)
     event_type: str = Field(min_length=1, max_length=64)
     agent_id: str | None = Field(None, max_length=200)
+    seat_id: str | None = Field(None, max_length=200)
     pr_number: int | None = None
     commit_sha: str | None = Field(None, max_length=64)
     deploy_target: str | None = Field(None, max_length=128)
