@@ -183,6 +183,38 @@ def _merged_prs(gh, repo: str, num: int) -> list[int]:
     return sorted(prs)
 
 
+SPRINT_LABEL_RE = re.compile(r"^sprint-(\d+)$")
+
+
+def plan_label_sync(board_nums: set[int] | list[int], issue_labels: dict[int, set],
+                    target_label: str) -> dict:
+    """GitHub-side reconcile plan for one repo's ``sprint-<n>`` label.
+
+    ``issue_labels`` is ``{issue_number: {label names}}`` for every issue in the
+    repo (one ``gh issue list --json number,labels`` sweep). A board item should
+    carry exactly the target label: it goes on ``add`` where absent, and any
+    ``sprint-<other>`` labels still attached go on ``strip`` — leftovers from a
+    previous sprint's assignment. ``sprint-<n>``-labeled issues that are not on
+    the board are ``orphans`` (labeled at planning, never enrolled) — reported,
+    never touched. Board numbers absent from the repo listing are ``missing``.
+    """
+    board = set(board_nums)
+    plan = {"add": [], "strip": {}, "orphans": [], "missing": []}
+    for n in sorted(board):
+        labels = issue_labels.get(n)
+        if labels is None:
+            plan["missing"].append(n)
+            continue
+        if target_label not in labels:
+            plan["add"].append(n)
+        stale = sorted(l for l in labels if SPRINT_LABEL_RE.fullmatch(l) and l != target_label)
+        if stale:
+            plan["strip"][n] = stale
+    plan["orphans"] = sorted(n for n, ls in issue_labels.items()
+                             if target_label in ls and n not in board)
+    return plan
+
+
 def _sprint_body(cur: dict, **overrides) -> dict:
     """Build a POST /api/sprint upsert body preserving the existing sprint's fields."""
     body = {
@@ -487,6 +519,117 @@ def command(args: argparse.Namespace) -> None:
         print(json.dumps(res, indent=2))
         return
 
+    if args.action == "sync-labels":
+        # Converge GitHub `sprint-<n>` labels with the sprint board. Read-only
+        # unless --apply; labels are planning-time metadata the ledger never
+        # writes, so they drift (added on rollover/seed, stale after carry-over).
+        sprint_num = args.sprint
+        if not sprint_num:
+            current = cli._request("GET", base_url, "/api/sprint/current")
+            sprint_num = current["sprint_number"]
+        target = f"sprint-{sprint_num}"
+        items = cli._request("GET", base_url, f"/api/sprint/{sprint_num}/items?limit=5000")
+
+        from collections import defaultdict
+        from . import ghclaim
+
+        by_repo: dict[str, set[int]] = defaultdict(set)
+        skipped_repos: set[str] = set()
+        for i in items:
+            repo = i.get("repo") or ""
+            if "/" not in repo:
+                skipped_repos.add(repo or "(none)")
+                continue
+            by_repo[repo].add(i["issue_number"])
+        if args.repo:
+            wanted = set(args.repo)
+            by_repo = {r: nums for r, nums in by_repo.items() if r in wanted}
+            for r in wanted - set(by_repo):
+                by_repo[r] = set()  # orphan sweep still meaningful on an empty board
+
+        gh = ghclaim.Gh()
+        report: dict[str, Any] = {"sprint": sprint_num, "label": target,
+                                  "applied": bool(args.apply), "repos": {},
+                                  "errors": [], "skipped_repos": sorted(skipped_repos)}
+        for repo in sorted(by_repo):
+            board = by_repo[repo]
+            rrep: dict[str, Any] = {"board": len(board)}
+            rc, out, err = gh.run(["issue", "list", "-R", repo, "--state", "all",
+                                   "--limit", "10000", "--json", "number,labels"])
+            issues = json.loads(out) if rc == 0 else None
+            if issues is None:
+                rrep["error"] = (err or out).strip()
+                report["errors"].append(f"{repo}: issue list failed: {rrep['error']}")
+                report["repos"][repo] = rrep
+                continue
+            issue_labels = {i["number"]: {l["name"] for l in i.get("labels") or []} for i in issues}
+            plan = plan_label_sync(board, issue_labels, target)
+            rrep.update(plan)
+
+            if args.apply:
+                edits: dict[int, dict[str, list[str]]] = defaultdict(lambda: {"add": [], "remove": []})
+                for n in plan["add"]:
+                    edits[n]["add"].append(target)
+                if args.strip_stale:
+                    for n, stales in plan["strip"].items():
+                        edits[n]["remove"] += stales
+                if args.remove_orphans:
+                    for n in plan["orphans"]:
+                        edits[n]["remove"].append(target)
+                if edits and target not in {n for ls in issue_labels.values() for n in ls}:
+                    rc, _, err = gh.run(["label", "create", target, "-R", repo, "--color", "1D76DB",
+                                         "--description", f"Sprint {sprint_num} work item (partyline board)"])
+                    if rc != 0 and "already exists" not in err.lower():
+                        report["errors"].append(f"{repo}: label create failed: {err.strip()}")
+                        report["repos"][repo] = rrep
+                        continue
+                applied = failed = 0
+                for n, e in sorted(edits.items()):
+                    cmd = ["issue", "edit", str(n), "-R", repo]
+                    for l in e["add"]:
+                        cmd += ["--add-label", l]
+                    for l in e["remove"]:
+                        cmd += ["--remove-label", l]
+                    rc, out, err = gh.run(cmd)
+                    if rc == 0:
+                        applied += 1
+                    else:
+                        failed += 1
+                        report["errors"].append(f"{repo}#{n}: edit failed: {err.strip() or out.strip()}")
+                rrep["edits_applied"] = applied
+                rrep["edits_failed"] = failed
+
+            report["repos"][repo] = rrep
+
+        if args.json:
+            print(json.dumps(report, indent=2))
+        else:
+            mode = "APPLIED" if args.apply else "DRY-RUN (pass --apply to write)"
+            print(f"sprint-{sprint_num} label sync — {mode}")
+            for repo, r in report["repos"].items():
+                print(f"\n{repo}  (board: {r['board']})")
+                if "error" in r:
+                    print(f"  ERROR: {r['error']}")
+                    continue
+                print(f"  add {target}:        {len(r['add'])}" + (f"  -> {r['add'][:20]}..." if len(r['add']) > 20 else f"  -> {r['add']}" if r['add'] else ""))
+                if r["strip"]:
+                    verb = "stripped" if (args.apply and args.strip_stale) else "stale sprint labels (--strip-stale to remove)"
+                    print(f"  {verb}: {len(r['strip'])} items")
+                print(f"  orphans (labeled, not on board): {r['orphans']}")
+                if r["missing"]:
+                    print(f"  board items not found in repo: {r['missing']}")
+                if args.apply:
+                    print(f"  edits applied: {r.get('edits_applied', 0)}, failed: {r.get('edits_failed', 0)}")
+            if report["skipped_repos"]:
+                print(f"\nskipped repos (no owner/ prefix): {report['skipped_repos']}")
+            if report["errors"]:
+                print(f"\nERRORS: {len(report['errors'])}")
+                for e in report["errors"][:20]:
+                    print(f"  {e}")
+        if report["errors"]:
+            sys.exit(1)
+        return
+
 
 def add_parser(sub: argparse._SubParsersAction) -> None:
     p = sub.add_parser("sprint", help="Sprint operational tracking (events, items, rollups, markdown)")
@@ -610,5 +753,18 @@ def add_parser(sub: argparse._SubParsersAction) -> None:
     # reconcile
     s_rec = sp.add_parser("reconcile", help="Audit sprint state against events and build stamps")
     s_rec.add_argument("--sprint", type=int, help="Sprint number (default: active sprint)")
+
+    # sync-labels
+    s_lab = sp.add_parser("sync-labels",
+                          help="Converge GitHub sprint-N labels with the sprint board (dry-run unless --apply)")
+    s_lab.add_argument("--sprint", type=int, help="Sprint number (default: active sprint)")
+    s_lab.add_argument("--repo", action="append",
+                       help="Restrict to owner/repo; repeatable (default: every repo on the board)")
+    s_lab.add_argument("--apply", action="store_true", help="Write the label changes (default: dry-run plan)")
+    s_lab.add_argument("--strip-stale", action="store_true",
+                       help="With --apply: remove sprint-<other> labels from board items")
+    s_lab.add_argument("--remove-orphans", action="store_true",
+                       help="With --apply: remove the target label from issues not on the board (default: report only)")
+    s_lab.add_argument("--json", action="store_true", help="Output raw JSON instead of the summary")
 
     p.set_defaults(func=command)
