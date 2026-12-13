@@ -97,6 +97,9 @@ class Next(BaseModel):
 class Release(BaseModel):
     agent_id: str = Field(min_length=1, max_length=200)
     issue_ref: str = Field(pattern=_REF, max_length=300)
+    # a verified "closed upstream" verdict (#86): the reporter just looked at GitHub, so the mirror is
+    # corrected in the same call and the item cannot drift back into `ready`. Never accepts "open".
+    gh_state: str | None = Field(None, pattern=r"^(?i:closed)$")
 
 
 # claimed = a live row in `claims` for this issue; compared case-insensitively because repo casing varies
@@ -182,6 +185,10 @@ def sync(body: Sync) -> dict:
                 closed = conn.execute(
                     "UPDATE work_items SET gh_state='closed', synced_at=now() "
                     "WHERE repo=%s AND gh_state='open' AND NOT (source_ref = ANY(%s))", (body.repo, seen)).rowcount
+        elif body.force_close:
+            skipped = ("--confirm-close has no effect on a partial sync: closures are only inferred "
+                       "from the complete open-issue list (drop --partial, or sync the closed issues "
+                       "themselves — the CLI piggybacks recently-closed issues on every sync)")
         conn.commit()
     return {"repo": body.repo, "operator": body.viewer, "received": len(body.issues), "added": added,
             "updated": updated, "closed_upstream": closed, "complete": body.complete, "closure_skipped": skipped}
@@ -331,6 +338,12 @@ def release(body: Release) -> dict:
             "DELETE FROM claims WHERE lower(resource_path) = lower(%s) AND agent_id = %s RETURNING repo, resource_path",
             ("issue:" + body.issue_ref, body.agent_id),
         ).fetchall()
+        # The verdict is honoured even when the seat held no claim (a stale row spotted in `queue list`
+        # is closed the same way): a closed row is strictly better information than a stale-open one.
+        closed = 0
+        if body.gh_state:
+            closed = conn.execute("UPDATE work_items SET gh_state='closed', synced_at=now() "
+                                  "WHERE lower(source_ref) = lower(%s)", (body.issue_ref,)).rowcount
         conn.commit()
     for row in rows:
         events.emit_internal(
@@ -344,7 +357,7 @@ def release(body: Release) -> dict:
                 "actor_agent_id": body.agent_id,
             },
         )
-    return {"issue_ref": body.issue_ref, "released": bool(rows)}
+    return {"issue_ref": body.issue_ref, "released": bool(rows), "closed_upstream": closed}
 
 
 def list_items(repo: str | None = None, state: str | None = None, limit: int = 200) -> list[dict]:
