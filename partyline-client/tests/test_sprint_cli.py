@@ -153,3 +153,90 @@ def test_cli_sprint_reconcile(captured):
     method, _, path, _ = captured[0]
     assert method == "POST"
     assert path == "/api/sprint/18/reconcile"
+
+
+def test_plan_label_sync():
+    from covasant_partyline.sprint import plan_label_sync
+
+    plan = plan_label_sync(
+        board_nums={1, 2, 3, 4, 99},
+        issue_labels={
+            1: {"sprint-19"},
+            2: {"bug"},
+            3: {"sprint-18", "P1"},
+            4: {"sprint-19", "sprint-18"},
+            5: {"sprint-19"},
+        },
+        target_label="sprint-19",
+    )
+    assert plan["add"] == [2, 3]                       # 1 already labeled; 99 is missing, not added
+    assert plan["strip"] == {3: ["sprint-18"], 4: ["sprint-18"]}
+    assert plan["orphans"] == [5]                      # labeled at planning, never enrolled
+    assert plan["missing"] == [99]                     # on the board, absent from the repo listing
+
+
+def _fake_board(monkeypatch, items):
+    monkeypatch.setattr(cli, "resolve_agent_id", lambda: "alan_aura_1")
+
+    def fake_req(method, base, path, body=None):
+        if "/items" in path:
+            return items
+        return {"status": "ok", "sprint_number": 19}
+
+    monkeypatch.setattr(cli, "_request", fake_req)
+
+
+class FakeGh:
+    """Records calls; `issue list` answers with the canned label map."""
+
+    def __init__(self, issues):
+        self.issues = issues
+        self.calls = []
+
+    def run(self, args):
+        self.calls.append(args)
+        if args[:2] == ["issue", "list"]:
+            return 0, json.dumps(self.issues), ""
+        return 0, "", ""
+
+
+def test_cli_sprint_sync_labels_dry_run(monkeypatch, capsys):
+    from covasant_partyline import ghclaim
+
+    _fake_board(monkeypatch, [{"issue_number": 1, "repo": "o/r"},
+                              {"issue_number": 2, "repo": "o/r"},
+                              {"issue_number": 3, "repo": "o/r"}])
+    gh = FakeGh([
+        {"number": 1, "labels": [{"name": "sprint-19"}]},
+        {"number": 2, "labels": [{"name": "sprint-18"}]},
+        {"number": 3, "labels": []},
+        {"number": 7, "labels": [{"name": "sprint-19"}]},
+    ])
+    monkeypatch.setattr(ghclaim, "Gh", lambda: gh)
+    _go(["sprint", "sync-labels", "--sprint", "19"])
+    out = capsys.readouterr().out
+    assert "DRY-RUN" in out
+    assert "sprint-19" in out
+    # no writes in a dry run
+    assert all("edit" not in c for c in gh.calls)
+
+
+def test_cli_sprint_sync_labels_apply(monkeypatch):
+    from covasant_partyline import ghclaim
+
+    _fake_board(monkeypatch, [{"issue_number": 2, "repo": "o/r"},
+                              {"issue_number": 3, "repo": "o/r"}])
+    gh = FakeGh([
+        {"number": 2, "labels": [{"name": "sprint-18"}]},
+        {"number": 3, "labels": [{"name": "sprint-19"}]},
+    ])
+    monkeypatch.setattr(ghclaim, "Gh", lambda: gh)
+    _go(["sprint", "sync-labels", "--sprint", "19", "--repo", "o/r",
+         "--apply", "--strip-stale"])
+    edits = [c for c in gh.calls if c[:2] == ["issue", "edit"]]
+    # issue 2 gets the target added and the stale label stripped in one edit
+    assert edits == [
+        ["issue", "edit", "2", "-R", "o/r",
+         "--add-label", "sprint-19", "--remove-label", "sprint-18"],
+    ]
+    # issue 3 already converged — untouched
