@@ -201,7 +201,8 @@ if LIVE:
     if not cfg_file.exists() or subprocess.run(["gh", "auth", "status"], capture_output=True).returncode:
         skip("live legs", "gh auth or .partyline/config.json missing")
     else:
-        agent = json.loads(cfg_file.read_text())["agent_id"]
+        cfg = json.loads(cfg_file.read_text())
+        agent = cfg.get("agentId") or cfg.get("agent_id")
 
         p = cli_run("queue", "sync", "--repo", "alanatcovasant/partyline", "--agent-id", agent)
         if p.returncode != 0:
