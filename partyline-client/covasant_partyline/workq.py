@@ -9,7 +9,13 @@ import sys
 import urllib.parse
 
 LIMIT = 1000
+# recently-closed issues ride along on every sync (bounded), so closures reach the mirror without waiting
+# for a complete sync (#86): the upsert writes gh_state='closed' for them outright.
+CLOSED_LIMIT = 250
 FIELDS = "number,title,url,state,labels,assignees,createdAt,updatedAt"
+# `work next` re-checks each claimed member against GitHub before accepting it; each stale pull removes at
+# least one mirror-closed member, so the loop is bounded — the cap only guards a pathological mirror.
+NEXT_VERIFY_ROUNDS = 12
 
 
 def _out(data):
@@ -25,9 +31,18 @@ def _agent(args):
     return agent
 
 
-def fetch_issues(gh, repo: str, limit: int = LIMIT) -> dict:
-    """Open issues of one repo plus the acting login. `complete` is False when the list hit the limit, because
-    then an open issue missing from it may simply not have been fetched, and must not be treated as closed."""
+def _flat(i: dict) -> dict:
+    return {"number": i["number"], "title": i["title"], "url": i.get("url"), "state": i.get("state", "open").lower(),
+            "labels": [x["name"] for x in i.get("labels") or []],
+            "assignees": [x["login"] for x in i.get("assignees") or []],
+            "created_at": i.get("createdAt"), "updated_at": i.get("updatedAt")}
+
+
+def fetch_issues(gh, repo: str, limit: int = LIMIT, closed_limit: int = CLOSED_LIMIT) -> dict:
+    """Open issues of one repo plus the acting login — and recently CLOSED issues riding along so the
+    mirror marks them closed on any sync, not just a complete one (#86). `complete` describes only the
+    open list: when it hit the limit an open issue missing from it may simply not have been fetched, and
+    must not be treated as closed."""
     rc, out, err = gh.run(["issue", "list", "-R", repo, "--state", "open", "--limit", str(limit), "--json", FIELDS])
     if rc != 0:
         raise RuntimeError(f"gh issue list failed: {err.strip() or out.strip()}")
@@ -36,12 +51,19 @@ def fetch_issues(gh, repo: str, limit: int = LIMIT) -> dict:
     except ValueError:
         raise RuntimeError("gh issue list returned something that is not JSON")
     rc, who, _ = gh.run(["api", "user", "--jq", ".login"])
-    issues = [{"number": i["number"], "title": i["title"], "url": i.get("url"), "state": i.get("state", "open").lower(),
-               "labels": [x["name"] for x in i.get("labels") or []],
-               "assignees": [x["login"] for x in i.get("assignees") or []],
-               "created_at": i.get("createdAt"), "updated_at": i.get("updatedAt")} for i in raw]
-    return {"issues": issues, "viewer": who.strip() if rc == 0 and who.strip() else None,
-            "complete": len(raw) < limit}
+    viewer = who.strip() if rc == 0 and who.strip() else None
+    issues = [_flat(i) for i in raw]
+    rc, out, err = gh.run(["issue", "list", "-R", repo, "--state", "closed", "--limit", str(closed_limit),
+                           "--search", "sort:updated-desc", "--json", FIELDS])
+    if rc == 0:
+        try:
+            issues += [_flat(i) for i in json.loads(out)]
+        except ValueError:
+            pass
+    else:
+        print(f"partyline: recently-closed issues not fetched ({err.strip() or out.strip()}); "
+              "closures still rely on a complete sync", file=sys.stderr)
+    return {"issues": issues, "viewer": viewer, "complete": len(raw) < limit}
 
 
 def resolve_operator(flag: str | None, viewer: str | None) -> str | None:
@@ -84,9 +106,32 @@ def command(args):
             print(f"partyline: fetched {len(got['issues'])} issues (the limit); closure is not inferred", file=sys.stderr)
         return _out(res)
     if scope == "work" and act == "next":
-        item = cli._request("POST", args.url, "/api/queue/next",
-                            {"agent_id": agent, "queue": args.queue, "branch": args.branch,
-                             "sprint": None if args.any_scope else args.sprint})
+        from . import ghclaim
+
+        gh = ghclaim.Gh()
+        for _ in range(NEXT_VERIFY_ROUNDS):
+            item = cli._request("POST", args.url, "/api/queue/next",
+                                {"agent_id": agent, "queue": args.queue, "branch": args.branch,
+                                 "sprint": None if args.any_scope else args.sprint})
+            # A fresh claim is verified against GitHub before it is accepted: the mirror's gh_state can lag
+            # by however long since the last complete sync (#86). A stale member is released with the
+            # verified verdict (which marks the mirror closed) instead of drifting back into `ready`.
+            # A resumed pull is the seat's own live work — never re-adjudicated here.
+            if item.get("resumed"):
+                break
+            closed = _closed_upstream(gh, item)
+            if not closed:
+                break
+            print(f"partyline: {', '.join(closed)} closed upstream; marking closed and pulling again",
+                  file=sys.stderr)
+            for m in item.get("members") or [{"source_ref": item["source_ref"]}]:
+                body = {"agent_id": agent, "issue_ref": m["source_ref"]}
+                if m["source_ref"] in closed:
+                    body["gh_state"] = "closed"
+                cli._request("POST", args.url, "/api/queue/release", body)
+        else:
+            raise SystemExit(f"partyline: {NEXT_VERIFY_ROUNDS} pulls in a row hit mirror-stale closed "
+                             "issues; run `partyline queue sync` on the repo to refresh the mirror")
         _out(item)
         if args.github or _gh_env():
             from . import cli as _cli, ghclaim
@@ -98,12 +143,28 @@ def command(args):
                                                       Path.cwd().name.lower(), args.branch))
         return
     if scope == "work" and act == "release":
-        res = cli._request("POST", args.url, "/api/queue/release", {"agent_id": agent, "issue_ref": args.issue})
+        body = {"agent_id": agent, "issue_ref": args.issue}
+        if args.closed_upstream:
+            body["gh_state"] = "closed"
+        res = cli._request("POST", args.url, "/api/queue/release", body)
         _out(res)
         if args.github or _gh_env():
             from . import cli as _cli, ghclaim
 
             _cli._gh_report(ghclaim.release_claim(ghclaim.Gh(), "issue:" + args.issue, agent, args.note))
+
+
+def _closed_upstream(gh, item: dict) -> list[str]:
+    """Members of a handed-out unit that GitHub already shows CLOSED — the freshest truth, checked because
+    the mirror's gh_state may lag by days (#86). A lookup that fails (no access, gh error) means 'cannot
+    tell' and never blocks the pull."""
+    closed = []
+    for m in item.get("members") or [{"source_ref": item["source_ref"]}]:
+        repo, _, num = m["source_ref"].rpartition("#")
+        rc, out, _err = gh.run(["issue", "view", num, "-R", repo, "--json", "state", "--jq", ".state"])
+        if rc == 0 and out.strip().upper() == "CLOSED":
+            closed.append(m["source_ref"])
+    return closed
 
 
 def _gh_env() -> bool:
@@ -148,6 +209,8 @@ def add_parser(sub):
     p.add_argument("--agent-id")
     p = wa.add_parser("release", help="Give an issue back to the queue")
     p.add_argument("--issue", required=True, help="owner/repo#N")
+    p.add_argument("--closed-upstream", action="store_true",
+                   help="You verified the issue is CLOSED on GitHub; mark the mirror closed so it stays out")
     p.add_argument("--note")
     p.add_argument("--github", action="store_true")
     p.add_argument("--agent-id")

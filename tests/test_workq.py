@@ -215,6 +215,46 @@ async def test_an_implausibly_large_closure_is_held_back_unless_forced(line):
     assert r["closed_upstream"] == 8
 
 
+@pytest.mark.anyio
+async def test_confirm_close_on_a_partial_sync_warns_instead_of_silently_nooping(line):
+    await line.sync([line.iss(1, ["P1", "sp-1"]), line.iss(2, ["P1", "sp-1"])])
+    # NEGATIVE (#86): --confirm-close used to be silently ignored on a partial sync
+    r = await line.sync([line.iss(1, ["P1", "sp-1"])], complete=False, force_close=True)
+    assert r["closed_upstream"] == 0 and "no effect on a partial sync" in r["closure_skipped"]
+    assert (await line.states())["2"] == "ready"
+    # a closed issue carried IN the payload reconciles on any sync, partial or not
+    r = await line.sync([line.iss(1, ["P1", "sp-1"]), line.iss(2, ["P1", "sp-1"], state="closed")], complete=False)
+    assert r["updated"] == 2 and (await line.states())["2"] == "closed"
+
+
+@pytest.mark.anyio
+async def test_release_with_a_verified_upstream_verdict_closes_the_row(line):
+    c, a = line.client, line.ag["a"]
+    await line.sync([line.iss(1, ["P1", "sp-1"]), line.iss(2, ["P1", "sp-1"])])
+    got = (await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo})).json()
+    ref = got["source_ref"]
+    # POSITIVE (#86): releasing with a verified "closed upstream" verdict marks the mirror closed, so the
+    # item cannot drift back into `ready` for the next caller
+    r = (await c.post("/api/queue/release", json={"agent_id": a, "issue_ref": ref, "gh_state": "closed"})).json()
+    assert r["released"] and r["closed_upstream"] == 1
+    n = ref.split("#")[1]
+    assert (await line.states())[n] == "closed"
+    # NEGATIVE: a plain release never touches the mirror's gh_state — the item goes back to ready
+    other = "1" if n == "2" else "2"
+    assert (await line.states())[other] == "ready"
+    r = (await c.post("/api/queue/release", json={"agent_id": a, "issue_ref": f"{line.repo}#{other}"})).json()
+    assert r["closed_upstream"] == 0 and (await line.states())[other] == "ready"
+    # NEGATIVE: the verdict field accepts nothing but "closed" — it can never re-open a row
+    r = await c.post("/api/queue/release", json={"agent_id": a, "issue_ref": f"{line.repo}#{other}",
+                                                 "gh_state": "open"})
+    assert r.status_code == 422
+    # POSITIVE: the verdict is honoured even for a row the seat does not hold (stale row seen in `queue list`)
+    r = (await c.post("/api/queue/release", json={"agent_id": line.ag["b"], "issue_ref": f"{line.repo}#{other}",
+                                                  "gh_state": "closed"})).json()
+    assert r["released"] is False and r["closed_upstream"] == 1
+    assert (await line.states())[other] == "closed"
+
+
 def _r(n, band, pts, cluster=None, repo="zz/x"):
     return {"source_ref": f"{repo}#{n}", "repo": repo, "band": band, "points": pts, "cluster": cluster, "gh_created_at": None}
 

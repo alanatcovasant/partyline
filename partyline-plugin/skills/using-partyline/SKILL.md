@@ -357,8 +357,13 @@ sprint-commit step (`partyline sprint seed`, or `record-event --type planned`) a
 board is also the denominator every sprint report measures. Full sprint runbook:
 fetch `/skills/partyline-sprint-ops.md` from the app.
 
-Feed and inspect the queue: `partyline queue sync|list|audit --repo o/r`. Hand work back:
-`partyline work release --issue o/r#N`.
+Feed and inspect the queue: `partyline queue sync|list|audit --repo o/r` (every sync also
+piggybacks the repo's recently-closed issues, so closures reach the mirror without waiting
+for a complete sync). Hand work back: `partyline work release --issue o/r#N` — add
+`--closed-upstream` when you verified the issue is CLOSED on GitHub, which marks the mirror
+closed instead of dropping it back into `ready`. `work next` re-checks each claimed member
+against GitHub before accepting it, so a mirror-stale closed issue is never handed out —
+it is marked closed and the pull continues to the next item.
 
 ## Validation queue (`vq`) and other surfaces
 
