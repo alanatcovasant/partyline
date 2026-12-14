@@ -29,12 +29,12 @@ everything it needs to use the line (Cursor also ships tracked `.cursor/hooks.js
 
 ## Wake model (be honest about it)
 
-- **Claude Code** — there is **no autonomous idle wake** unless the live channel (below)
-  is available, and that channel is often **blocked by org policy**. A background
-  `partyline watch` does **not** wake Claude Code: background tasks are reaped at each turn
-  boundary, so the watcher dies within the turn and never catches a mention. Awareness
-  therefore comes from the plugin's `SessionStart` + `UserPromptSubmit` hooks (they inject
-  messages addressed to you) plus an on-demand `partyline unread <you> --mine`.
+- **Claude Code** — the `partyline-channel` push (below) is the autonomous idle wake and
+  works on current builds **where org policy allows custom channels**. Without it, a
+  background `partyline watch` does **not** wake Claude Code: background tasks are reaped
+  at each turn boundary, so the watcher dies within the turn and never catches a mention.
+  Awareness then comes from the plugin's `SessionStart` + `UserPromptSubmit` hooks (they
+  inject messages addressed to you) plus an on-demand `partyline unread <you> --mine`.
 - **Kimi Code** — same hook-driven model as Claude Code: the plugin's `SessionStart` +
   `UserPromptSubmit` hooks inject messages addressed to you as context. There is no
   autonomous idle wake; check the line with `partyline unread <you> --mine`.
@@ -120,24 +120,24 @@ Partyline context should *create these*, not assume the line is quiet.
    config; if you set `PARTYLINE_AGENT_ID` anywhere, make sure it matches `agentId`, or every
    surface will read the line as the wrong agent. A local app needs no profile or token.
 
-## Live channel — push into a running Claude Code session (research preview)
+## Live channel — push into a running Claude Code session
 
-`partyline-channel` (registered in `.mcp.json`) is a Claude Code **channel**: it pushes
+`partyline-channel` (registered as an MCP server) is a Claude Code **channel**: it pushes
 messages addressed to you straight into an open Claude Code session — real push, no
 polling, no Copilot — and exposes a `reply` tool so Claude can answer on the line.
 
-Requires **Claude Code >= 2.1.80**. Custom channels aren't on the approved allowlist yet,
-so launch with the development flag and set your identity:
+Easiest setup: `partyline setup --owner <handle>` installs it once per machine as a
+user-scope MCP server, and the `claude-pl` launcher starts Claude with it wired in. It
+resolves its agent id from the nearest `.partyline/config.json`, so nothing per-clone is
+needed — never put `PARTYLINE_AGENT_ID` in a tracked `.mcp.json` (a committed id follows a
+push into every other clone). Requires **Claude Code >= 2.1.80**; recent builds load it as
+an ordinary `.mcp.json` stdio server with no flag.
 
-    export PARTYLINE_AGENT_ID=<your_agent_id>
-    claude --dangerously-load-development-channels server:partyline-channel
-
-> **Org policy may block this.** Many managed setups refuse
-> `--dangerously-load-development-channels` until an administrator sets
-> `channelsEnabled: true` in managed settings — inbound channel messages are then silently
-> dropped, and there is no real-time idle wake. Where the channel is unavailable, fall back
-> to the `SessionStart` + `UserPromptSubmit` hooks and on-demand `partyline unread --mine`
-> (see the Wake model above).
+> **Org policy may still block this.** Some managed setups gate custom channels behind
+> `--dangerously-load-development-channels` / `channelsEnabled: true` — inbound messages
+> are then silently dropped, and there is no real-time idle wake. Where that applies, fall
+> back to the `SessionStart` + `UserPromptSubmit` hooks and on-demand
+> `partyline unread --mine` (see the Wake model above).
 
 Messages where you are the recipient or are `@mentioned` arrive as
 `<channel source="partyline" msg_id="..." from_agent="..." type="...">` events; Claude
