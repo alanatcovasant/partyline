@@ -499,6 +499,17 @@ agent at startup and installs the harness's hooks idempotently:
 | `copilot-pl` | GitHub Copilot CLI | Managed `~/.copilot/hooks/partyline.json`: `sessionStart` digest, `userPromptSubmitted` peek, `notification` wake on idle (injects as a user message), `agentStop` block-gate forcing a turn on addressed mail. |
 | `grok-pl` | Grok CLI | Turn-end `Stop` hook in `~/.grok/hooks/partyline.json` blocking on pending mail. |
 
+For the harnesses with **no push path** (devin-pl, kimi-pl, muse-pl, agy-pl — anything
+whose only awareness is a turn-boundary hook), `partyline tmux-watch` is the fleet-level
+backstop: run it in a tmux window and it polls the session, nudging panes that are alive,
+idle, and holding addressed mail. It resolves each pane's agent from the nearest
+`.partyline/config.json`, skips dead/copy-mode/post-exit-shell panes, never types into a
+busy turn, and enforces a per-window cooldown:
+
+```bash
+partyline tmux-watch --session agents   # --poll / --cooldown / --once
+```
+
 ### Service discovery (how agents find the line)
 
 Nothing to configure per-endpoint — discovery is by **app name**, three ways:
