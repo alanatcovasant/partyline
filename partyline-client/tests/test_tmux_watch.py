@@ -1,10 +1,21 @@
 """partyline#84 — tmux-watch: idle panes with addressed mail get nudged, never busy/dead/shell panes."""
 
+import urllib.error
+
 from covasant_partyline import tmux_watch
 
 
-def pane(name, path="/clone", command="devin", dead="0", in_mode="0"):
-    return {"name": name, "path": path, "dead": dead == "1", "in_mode": in_mode == "1", "command": command}
+def pane(name, path="/clone", command="devin", dead="0", in_mode="0", index=None):
+    # index defaults to name so busy/nudge assertions stay readable; real panes
+    # carry the tmux window_index, which is the -t target (names can repeat).
+    return {
+        "index": index if index is not None else name,
+        "name": name,
+        "path": path,
+        "dead": dead == "1",
+        "in_mode": in_mode == "1",
+        "command": command,
+    }
 
 
 class Rig:
@@ -128,6 +139,47 @@ def test_unreadable_pane_is_treated_as_busy_not_typed():
     assert rig.sweep() == 0
     assert rig.nudges == []
     assert any("pane unreadable" in line for line in rig.lines)
+
+
+def test_tmux_target_is_the_window_index_not_the_name():
+    rig = Rig([pane("dup", "/r/clone", index="7")], {"/r/clone": "agent1"}, ["agent1"], {})
+    assert rig.sweep() == 1
+    assert rig.nudges == [("7", "agent1")]  # send-keys -t session:7
+    assert any("nudged dup" in line for line in rig.lines)  # name stays in the log
+
+
+def test_unread_agents_resolves_a_fresh_token_per_call(monkeypatch):
+    captured = []
+
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'[{"id": 1}]'
+
+    def fake_urlopen(req, timeout=0):
+        captured.append(req.headers.get("Authorization"))
+        return _Resp()
+
+    monkeypatch.setattr("urllib.request.urlopen", fake_urlopen)
+    monkeypatch.setattr("covasant_partyline.cli.resolve_stream_token", lambda url, profile: f"tok-{profile}")
+
+    assert tmux_watch.unread_agents("http://x", ["a1"], profile="dev-eastus2") == {"a1"}
+    assert captured == ["Bearer tok-dev-eastus2"]
+
+
+def test_unread_agents_returns_none_when_the_app_is_unreachable(monkeypatch):
+    monkeypatch.setattr("covasant_partyline.cli.resolve_stream_token", lambda url, profile: None)
+
+    def boom(req, timeout=0):
+        raise urllib.error.URLError("down")
+
+    monkeypatch.setattr("urllib.request.urlopen", boom)
+    assert tmux_watch.unread_agents("http://x", ["a1"]) is None
 
 
 def test_busy_marker_matches_harness_prompt_tails():

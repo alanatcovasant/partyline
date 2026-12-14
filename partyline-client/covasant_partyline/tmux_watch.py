@@ -32,6 +32,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime, timezone
+from functools import partial
 from pathlib import Path
 from typing import Callable, Dict, List, Optional
 
@@ -42,11 +43,13 @@ _BUSY_MARKER = re.compile(r"esc (twice )?to (interrupt|cancel|stop)")
 
 #: What `__run` leaves behind when an agent exits: the window stays open as a
 #: plain shell. Typing a nudge there would execute it as a shell command.
-_SHELL_COMMANDS = {"bash", "zsh", "sh", "fish", "dash"}
+_SHELL_COMMANDS = {"bash", "zsh", "sh", "fish", "dash", "ksh", "tcsh", "nu", "xonsh", "pwsh"}
 
 #: One tmux list call yields everything a sweep needs — N panes stay O(1) calls.
+#: Window *names* are not unique in tmux; every -t target uses ``window_index``.
 _PANE_FORMAT = "\t".join(
     (
+        "#{window_index}",
         "#{window_name}",
         "#{pane_current_path}",
         "#{pane_dead}",
@@ -71,16 +74,20 @@ def _tmux(*args: str) -> Optional[str]:
 
 
 def list_panes(session: str) -> List[dict]:
-    """Every window in the session as ``{name, path, dead, in_mode, command}``."""
+    """Every window in the session as ``{index, name, path, dead, in_mode, command}``.
+
+    ``index`` is the only safe ``-t`` target — names may repeat across windows.
+    """
     out = _tmux("list-windows", "-t", session, "-F", _PANE_FORMAT)
     panes = []
     for line in (out or "").splitlines():
         parts = line.split("\t")
-        if len(parts) != 5:
+        if len(parts) != 6:
             continue
-        name, path, dead, in_mode, command = parts
+        index, name, path, dead, in_mode, command = parts
         panes.append(
             {
+                "index": index,
                 "name": name,
                 "path": path,
                 "dead": dead == "1",
@@ -118,18 +125,27 @@ def pane_busy(session: str, window: str) -> Optional[bool]:
     return bool(_BUSY_MARKER.search("\n".join(out.splitlines()[-6:])))
 
 
-def unread_agents(url: str, agent_ids: List[str], timeout: float = 30) -> Optional[set]:
+def unread_agents(url: str, agent_ids: List[str], timeout: float = 30, profile: Optional[str] = None) -> Optional[set]:
     """The subset of ``agent_ids`` with addressed unread mail.
+
+    The token is re-resolved on every call (i.e. once per sweep) via
+    ``cli.resolve_stream_token``: a Databricks OAuth token lives ~1h and the
+    watcher runs for days, so pinning the token minted at startup would 401
+    every mail check once it expired — the watcher would skip every sweep
+    forever. ``resolve_stream_token`` re-mints from the CLI profile (cheap,
+    auto-refreshed) and stays tokenless for localhost apps.
 
     Unlike ``cli._request`` this NEVER exits the watcher: a 401 mid-run, a dead
     agent id, or a flaky connection just skips this sweep's mail check — the
     interim bash did ``|| continue`` for exactly this reason.
     """
+    from .cli import resolve_stream_token  # lazy: cli.py is the heavyweight parser module
+
+    token = resolve_stream_token(url, profile)
     out: set = set()
     for agent_id in dict.fromkeys(agent_ids):  # one call per agent, not per window
         path = f"/api/agents/{urllib.parse.quote(agent_id)}/unread?only_for_me=true"
         req = urllib.request.Request(url.rstrip("/") + path)
-        token = os.getenv("PARTYLINE_TOKEN")
         if token:
             req.add_header("Authorization", f"Bearer {token}")
         try:
@@ -194,22 +210,22 @@ def sweep(
     for pane, agent_id in candidates:
         if agent_id not in with_mail:
             continue
-        window = pane["name"]
-        busy = _busy(session, window)
+        target, name = pane["index"], pane["name"]
+        busy = _busy(session, target)
         if busy is not False:
             # busy=True: turn hooks will surface the mail at turn end.
             # busy=None: pane unreadable — the safe answer is also "don't type".
             state = "pane busy" if busy else "pane unreadable"
-            emit(f"{_ts()} {window} ({agent_id}): mail waiting, {state}")
+            emit(f"{_ts()} {name} ({agent_id}): mail waiting, {state}")
             continue
-        last = last_nudged.get(window, 0)
+        last = last_nudged.get(target, 0)
         if now - last < cooldown:
-            emit(f"{_ts()} {window} ({agent_id}): mail waiting, cooldown")
+            emit(f"{_ts()} {name} ({agent_id}): mail waiting, cooldown")
             continue
-        _nudge(session, window, agent_id)
-        last_nudged[window] = now
+        _nudge(session, target, agent_id)
+        last_nudged[target] = now
         nudged += 1
-        emit(f"{_ts()} nudged {window} ({agent_id})")
+        emit(f"{_ts()} nudged {name} ({agent_id})")
     return nudged
 
 
@@ -229,7 +245,15 @@ def cmd_tmux_watch(a) -> None:
     emit(f"{_ts()} pl-watch: session {a.session}, poll {poll}s, nudge cooldown {cooldown}s")
     while True:
         try:
-            sweep(a.url, a.session, cooldown=cooldown, last_nudged=last_nudged, now=time.monotonic(), emit=emit)
+            sweep(
+                a.url,
+                a.session,
+                cooldown=cooldown,
+                last_nudged=last_nudged,
+                now=time.monotonic(),
+                emit=emit,
+                _unread=partial(unread_agents, profile=getattr(a, "profile", None)),
+            )
         except Exception as exc:  # noqa: BLE001 — a wake loop must never die on one bad sweep
             emit(f"{_ts()} sweep failed: {exc}")
         if a.once:
