@@ -554,7 +554,10 @@ whose only awareness is a turn-boundary hook), `partyline tmux-watch` is the fle
 backstop: run it in a tmux window and it polls the session, nudging panes that are alive,
 idle, and holding addressed mail. It resolves each pane's agent from the nearest
 `.partyline/config.json`, skips dead/copy-mode/post-exit-shell panes, never types into a
-busy turn, and enforces a per-window cooldown:
+busy turn, and enforces a per-window cooldown. Agents whose harness already has a native
+idle-wake (claude, codex, cursor, copilot, qwen) are deliberately skipped — their own
+channel delivers and acks the mail first, so a typed nudge can only arrive stale
+("you have mail" → empty inbox). A failed harness lookup fails open: it still nudges.
 
 ```bash
 partyline tmux-watch --session agents   # --poll / --cooldown / --once

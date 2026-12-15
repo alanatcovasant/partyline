@@ -45,6 +45,15 @@ _BUSY_MARKER = re.compile(r"esc (twice )?to (interrupt|cancel|stop)")
 #: plain shell. Typing a nudge there would execute it as a shell command.
 _SHELL_COMMANDS = {"bash", "zsh", "sh", "fish", "dash", "ksh", "tcsh", "nu", "xonsh", "pwsh"}
 
+#: Harnesses with a native idle-wake path — the channel push (claude), the
+#: peer-inbox SSE watcher (codex), notification/agentStop hooks (cursor,
+#: copilot), the monitor primitive (qwen). A typed nudge can only LOSE the race
+#: to those channels: the agent's own path delivers and acks the mail, then the
+#: nudge prompt lands and tells them they have mail they no longer do
+#: ("you have mail" → unread → []). Anything not listed is hook-only — the
+#: watcher is its idle-wake, so it stays eligible.
+PUSH_HARNESSES = {"claude", "codex", "cursor", "copilot", "qwen"}
+
 #: One tmux list call yields everything a sweep needs — N panes stay O(1) calls.
 #: Window *names* are not unique in tmux; every -t target uses ``window_index``.
 _PANE_FORMAT = "\t".join(
@@ -158,6 +167,29 @@ def unread_agents(url: str, agent_ids: List[str], timeout: float = 30, profile: 
     return out
 
 
+def agent_harnesses(url: str, timeout: float = 30, profile: Optional[str] = None) -> Optional[dict]:
+    """``{agent_id: harness}`` for every registered agent — one call per sweep.
+
+    Same never-raise contract as ``unread_agents``: a dead endpoint or expired
+    token returns None and the sweep degrades to nudging everyone eligible —
+    occasionally re-nudging a push agent beats never waking a hook-only one.
+    """
+    from .cli import resolve_stream_token  # lazy: cli.py is the heavyweight parser module
+
+    token = resolve_stream_token(url, profile)
+    req = urllib.request.Request(url.rstrip("/") + "/api/agents?include_stale=true")
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            agents = json.loads(resp.read() or "null")
+    except (urllib.error.HTTPError, urllib.error.URLError, TimeoutError, ValueError, OSError):
+        return None
+    if not isinstance(agents, list):
+        return None
+    return {a["agent_id"]: a.get("harness") for a in agents if isinstance(a, dict) and a.get("agent_id")}
+
+
 def nudge(session: str, window: str, agent_id: str, nudge_text: str = DEFAULT_NUDGE) -> None:
     """Type the wake nudge into the pane — literal text, then Enter."""
     _tmux("send-keys", "-t", f"{session}:{window}", "-l", nudge_text.format(agent=agent_id))
@@ -175,6 +207,7 @@ def sweep(
     _list_panes: Callable[[str], List[dict]] = list_panes,
     _agent_id: Callable[[str], Optional[str]] = pane_agent_id,
     _unread: Callable[..., Optional[set]] = unread_agents,
+    _harnesses: Callable[..., Optional[dict]] = agent_harnesses,
     _busy: Callable[[str, str], Optional[bool]] = pane_busy,
     _nudge: Callable[[str, str, str], None] = nudge,
 ) -> int:
@@ -205,12 +238,22 @@ def sweep(
     if with_mail is None:
         emit(f"{_ts()} mail check unreachable — skipping sweep")
         return 0
+    if not with_mail:
+        return 0
+
+    # Agents with their own push channel get the mail faster and ack it — a typed
+    # nudge arrives AFTER the ack and reads as "you have mail" for an empty inbox.
+    harnesses = _harnesses(url) or {}
 
     nudged = 0
     for pane, agent_id in candidates:
         if agent_id not in with_mail:
             continue
         target, name = pane["index"], pane["name"]
+        harness = harnesses.get(agent_id)
+        if harness in PUSH_HARNESSES:
+            emit(f"{_ts()} {name} ({agent_id}): mail waiting, native wake ({harness}) — not nudging")
+            continue
         busy = _busy(session, target)
         if busy is not False:
             # busy=True: turn hooks will surface the mail at turn end.
@@ -253,6 +296,7 @@ def cmd_tmux_watch(a) -> None:
                 now=time.monotonic(),
                 emit=emit,
                 _unread=partial(unread_agents, profile=getattr(a, "profile", None)),
+                _harnesses=partial(agent_harnesses, profile=getattr(a, "profile", None)),
             )
         except Exception as exc:  # noqa: BLE001 — a wake loop must never die on one bad sweep
             emit(f"{_ts()} sweep failed: {exc}")
