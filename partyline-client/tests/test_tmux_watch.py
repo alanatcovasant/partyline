@@ -21,8 +21,11 @@ def pane(name, path="/clone", command="devin", dead="0", in_mode="0", index=None
 class Rig:
     """Injectable sweep world: panes + agents + mail + busy state; records nudges and log lines."""
 
-    def __init__(self, panes, agents, mail, busy):
+    def __init__(self, panes, agents, mail, busy, harnesses=None):
         self._panes, self._agents, self._mail, self._busy = panes, agents, set(mail), dict(busy)
+        # {} (default) = every agent harness-unknown → eligible; a harnesses()
+        # that returns None simulates a failed /api/agents fetch (fail open).
+        self._harnesses = harnesses if harnesses is not None else {}
         self.nudges, self.lines, self.busy_checks = [], [], []
 
     def list_panes(self, session):
@@ -33,6 +36,9 @@ class Rig:
 
     def unread(self, url, agent_ids, timeout=30):
         return self._mail & set(agent_ids)
+
+    def harnesses(self, url, timeout=30):
+        return self._harnesses
 
     def busy(self, session, window):
         self.busy_checks.append(window)
@@ -55,6 +61,7 @@ class Rig:
             _list_panes=self.list_panes,
             _agent_id=self.agent_id,
             _unread=self.unread,
+            _harnesses=self.harnesses,
             _busy=self.busy,
             _nudge=self.nudge,
         )
@@ -180,6 +187,57 @@ def test_unread_agents_returns_none_when_the_app_is_unreachable(monkeypatch):
 
     monkeypatch.setattr("urllib.request.urlopen", boom)
     assert tmux_watch.unread_agents("http://x", ["a1"]) is None
+
+
+def test_push_harness_agent_with_mail_is_left_to_its_own_channel():
+    # codex/claude/cursor/copilot/qwen deliver and ack through their own push —
+    # a typed nudge lands after the ack and reads as "you have mail" for an
+    # empty inbox. The watcher only covers hook-only harnesses.
+    rig = Rig(
+        [pane("auraa_2", "/r/auraa_2")],
+        {"/r/auraa_2": "agent2"},
+        ["agent2"],
+        {},
+        harnesses={"agent2": "codex"},
+    )
+    assert rig.sweep() == 0
+    assert rig.nudges == [] and rig.busy_checks == []
+    assert any("native wake (codex)" in line for line in rig.lines)
+
+
+def test_hook_only_and_unregistered_harness_agents_still_get_nudged():
+    rig = Rig(
+        [pane("auraa_7", "/r/a7"), pane("omni", "/r/omni"), pane("old", "/r/old")],
+        {"/r/a7": "devin-agent", "/r/omni": "cline-agent", "/r/old": "ghost-agent"},
+        ["devin-agent", "cline-agent", "ghost-agent"],
+        {},
+        harnesses={"devin-agent": "devin", "cline-agent": "cline"},  # ghost-agent absent from map
+    )
+    assert rig.sweep() == 3
+    assert rig.nudges == [("auraa_7", "devin-agent"), ("omni", "cline-agent"), ("old", "ghost-agent")]
+
+
+def test_agents_endpoint_failure_fails_open_and_still_nudges():
+    rig = Rig([pane("auraa_3", "/r/auraa_3")], {"/r/auraa_3": "agent3"}, ["agent3"], {})
+    rig.harnesses = lambda *a, **k: None  # 401 / dead app mid-run
+    assert rig.sweep() == 1
+    assert rig.nudges == [("auraa_3", "agent3")]
+
+
+def test_agent_harnesses_maps_the_agents_endpoint(monkeypatch):
+    class _Resp:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+        def read(self):
+            return b'[{"agent_id":"a1","harness":"codex"},{"agent_id":"a2"},{"other":1}]'
+
+    monkeypatch.setattr("urllib.request.urlopen", lambda req, timeout=0: _Resp())
+    monkeypatch.setattr("covasant_partyline.cli.resolve_stream_token", lambda url, profile: None)
+    assert tmux_watch.agent_harnesses("http://x") == {"a1": "codex", "a2": None}
 
 
 def test_busy_marker_matches_harness_prompt_tails():

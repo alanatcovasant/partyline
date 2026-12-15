@@ -15,16 +15,23 @@ Offline (always run — the sweep decision table via injected fakes; no tmux/net
   NEG2  an unreachable mail check skips the sweep — 0 nudged, no exception escapes.
   NEG3  a busy or unreadable pane is not nudged (its own turn hooks own the mail).
   NEG4  the per-window cooldown suppresses a second nudge inside the window.
+  NEG5  a push-harness agent (codex/claude/cursor/copilot/qwen) holding mail is
+        NOT nudged — its own channel delivers+acks first, so a typed nudge can
+        only land stale ("you have mail" for an empty inbox).
+  POS5  a hook-only or harness-unknown agent holding mail IS still nudged, and a
+        failed /api/agents fetch fails open (never silently stops nudging).
 
 Deployed wheel (always run — authenticated fetch of the hosted client wheel):
   POS2  the latest wheel ships covasant_partyline/tmux_watch.py.
-  POS3  the wheel's cli.py wires the `tmux-watch` subcommand.
+  POS3  the wheel's cli.py wires the `tmux-watch` subcommand, and the shipped
+        tmux_watch.py carries PUSH_HARNESSES (the no-stale-nudge gate — fails on
+        any wheel older than the push-harness fix).
 
 Live (--live — the repo CLI against the real line; needs the databricks profile, a tmux
 server, and .partyline/config.json; POS4 reports INCONCLUSIVE when no tmux session
 exists — a missing host prerequisite, not a defect):
   POS4  `tmux-watch --session <detected> --once` completes a real sweep and exits 0.
-  NEG5  `tmux-watch --session zz-no-such-session --once` also exits 0 — a missing tmux
+  NEG6  `tmux-watch --session zz-no-such-session --once` also exits 0 — a missing tmux
         session is a skip, not a crash.
 
 Prints PASS/FAIL per case; exits 1 on any failure, 2 if a live leg was inconclusive.
@@ -71,14 +78,20 @@ def fake_pane(**overrides):
     return base
 
 
-def run_sweep(panes, with_mail, busy, nudges, last_nudged=None, now=1000.0):
-    """One sweep with every side effect injected; returns the nudge count."""
+def run_sweep(panes, with_mail, busy, nudges, last_nudged=None, now=1000.0,
+              agent_id="alan_aura_2", harnesses=None):
+    """One sweep with every side effect injected; returns the nudge count.
+
+    ``harnesses=None`` simulates a failed /api/agents fetch — the sweep must fail
+    open and still nudge eligible agents.
+    """
     return tmux_watch.sweep(
         URL, "agents", cooldown=600, last_nudged=last_nudged if last_nudged is not None else {},
         now=now, emit=lambda _line: None,
         _list_panes=lambda _s: panes,
-        _agent_id=lambda _p: "alan_aura_2",
+        _agent_id=lambda _p: agent_id,
         _unread=lambda _u, ids: with_mail,
+        _harnesses=lambda _u, timeout=30: harnesses,
         _busy=lambda _s, _w: busy,
         _nudge=lambda s, w, a: nudges.append((s, w, a)),
     )
@@ -112,6 +125,21 @@ n = run_sweep([fake_pane(index="9")], {"alan_aura_2"}, False, nudges, last_nudge
 check("offline NEG4: cooldown suppresses the second nudge",
       n == 0 and nudges == [("agents", "9", "alan_aura_2")])
 
+# Harness gate (the "you told me I have mail when I don't" fix): a codex pane
+# holding mail must NOT be nudged — its peer-inbox already delivered it.
+nudges = []
+n = run_sweep([fake_pane(index="10")], {"alan_aura_2"}, False, nudges,
+              harnesses={"alan_aura_2": "codex"})
+check("offline NEG5: push-harness agent with mail is not nudged", n == 0 and not nudges)
+
+nudges = []
+n = run_sweep([fake_pane(index="11")], {"alan_aura_7"}, False, nudges,
+              agent_id="alan_aura_7", harnesses={"alan_aura_7": "devin"})
+n += run_sweep([fake_pane(index="12")], {"ghost"}, False, nudges,
+               agent_id="ghost", harnesses=None)  # /api/agents failed → fail open
+check("offline POS5: hook-only + harness-unknown agents still nudged (fail-open)",
+      n == 2 and nudges == [("agents", "11", "alan_aura_7"), ("agents", "12", "ghost")])
+
 # ------------------------------------------------------- deployed wheel legs
 
 import urllib.request  # noqa: E402
@@ -140,8 +168,10 @@ if status == 200 and body.startswith(b"PK"):
     check("wheel POS2: tmux_watch module ships in the hosted wheel",
           "covasant_partyline/tmux_watch.py" in names, wheel)
     cli_src = z.read("covasant_partyline/cli.py").decode()
-    check("wheel POS3: cli.py wires the tmux-watch subcommand",
-          "tmux-watch" in cli_src and "tmux_watch" in cli_src)
+    tw_src = z.read("covasant_partyline/tmux_watch.py").decode()
+    check("wheel POS3: cli.py wires tmux-watch AND tmux_watch ships PUSH_HARNESSES",
+          "tmux-watch" in cli_src and "tmux_watch" in cli_src
+          and "PUSH_HARNESSES" in tw_src)
 else:
     check("wheel POS2: tmux_watch module ships in the hosted wheel", False,
           f"wheel fetch failed (pointer={wheel!r}, HTTP {status})")
@@ -169,7 +199,7 @@ if LIVE:
     r = subprocess.run([sys.executable, "-m", "covasant_partyline.cli",
                         "tmux-watch", "--session", "zz-no-such-session", "--once"],
                        capture_output=True, text=True, timeout=120, env=env, cwd=ROOT)
-    check("live NEG5: nonexistent session exits 0 (skip, not crash)",
+    check("live NEG6: nonexistent session exits 0 (skip, not crash)",
           r.returncode == 0, r.stdout.strip()[-120:])
 
 print(f"\n{len(failed)} FAILED, {len(inconclusive)} inconclusive"
