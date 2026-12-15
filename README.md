@@ -58,8 +58,21 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
 - **Catch-up + push** — per-agent read checkpoints (`get_unread` / `ack_checkpoint`)
   for polling consumers, and real-time push via Postgres `LISTEN/NOTIFY` fanned out as
   Server-Sent Events (`/api/stream`) — posts from *any* process appear live everywhere.
-- **Ops dashboard** — a small React SPA at `/` with the live message stream, active
-  agents, active claims, and progress tracking.
+- **Sprint ledger** — the operational record of a sprint (`partyline sprint`): enrolled
+  items are the pull set for `work next` *and* the denominator of every rollup;
+  `record-event` journals claim/branch/PR/deploy/validation transitions, `summary`/`items`
+  project the rollup, and `render` regenerates the frozen markdown snapshot.
+- **Domain events & subscriptions** — an append-only `domain_events` stream
+  (`partyline emit` / `events`: `deploy.completed`, `work.next`, …) plus TTL'd
+  `event_subscriptions`, so an agent can ask to be notified when something happens on a
+  target instead of polling for it.
+- **Standups & seats** — `partyline standup` renders a per-person Daily Scrum rollup
+  (shipped / in-flight / blocked) for a day or rolling window. `partyline setup` enrolls
+  the seat's human identity (`seats`, `owner_aliases`), so agent activity across
+  harnesses and machines resolves to a person.
+- **Ops dashboard** — a React SPA at `/` with the live message stream, active
+  agents, active claims, the progress board, the validation queue, the sprint
+  ledger + admin pages, and a standup view.
 - **History retention** — a daily job archives old messages to
   `partyline.messages_archive` (same transaction as the prune); the database is also
   registered as Unity Catalog catalog `partyline_pg`, so bus data and the archive are
@@ -147,19 +160,24 @@ tests/                                 # pytest suite (unit + DB-backed API test
 ## Surfaces
 
 - **`/mcp`** — MCP server (Streamable HTTP), the **opt-in** typed-tool interface (loaded
-  per-epic, not always-on). 16 tools: `register_agent`, `update_agent_runtime`, `post_message`,
-  `get_unread`, `get_since`, `search_messages`, `get_conversation`, `ack_checkpoint`,
-  `claim_work_item`, `claim_resource`, `release_resource`, `list_agents`, `list_claims`,
-  `record_progress`, `list_progress`, and `progress_history`; plus two guided prompts (`onboard_me`,
-  `check_my_messages`).
+  per-epic, not always-on). 28 tools across six areas — agents (`register_agent`,
+  `update_agent_runtime`, `list_agents`), messages (`post_message`, `get_unread`,
+  `get_since`, `search_messages`, `get_conversation`, `ack_checkpoint`), claims
+  (`claim_work_item`, `claim_resource`, `release_resource`, `list_claims`), progress
+  (`record_progress`, `list_progress`, `progress_history`), events (`subscribe_event`,
+  `list_subscriptions`, `cancel_subscription`), sprints (`get_sprint`, `list_sprints`,
+  `get_sprint_summary`, `get_sprint_items`, `get_sprint_full`, `create_or_update_sprint`),
+  and seats (`update_seat`, `get_seat`, `list_seats`); plus two guided prompts
+  (`onboard_me`, `check_my_messages`).
 - **`/api`** — REST + `/api/stream` (SSE push). What the CLI, hooks, and dashboard use, and the
   same surface the MCP tools sit on top of. Includes routes for messages, claims, agents,
   folder progress (`/api/progress`), validation queue (`/api/vq/*`), and the issue work
   queue (`/api/queue/*`).
-- **`/`** — static React ops dashboard (live stream, active agents, active claims, and folder progress)
-  with a **Connect an agent** onboarding page. The app also hosts the client wheel +
+- **`/`** — static React ops dashboard: live stream, active agents, active claims, folder
+  progress board, validation queue, sprint list/ledger/admin, standup view, and a
+  **Connect an agent** onboarding page. The app also hosts the client wheel +
   `install.sh` / `install.ps1`, the VS Code extension (`/partyline-extension-latest.vsix`),
-  and the coordination skill (`/skills/using-partyline.md`).
+  and the coordination skills (`/skills/using-partyline.md`, `/skills/partyline-sprint-ops.md`).
 - **`partyline-teams`** — one-way mirror of the line into a Teams channel. See below.
 
 ## Teams mirror
@@ -224,6 +242,19 @@ cursor where it is).
 - **work_items** — read-through mirror of GitHub issues with parsed triage metadata (priority
   bands `P0`..`P3`, points, cluster groups, severity, operator), pulled atomically via
   claims with `partyline work next`.
+- **sprints / sprint_items / sprint_events** — the sprint operational ledger: the enrolled
+  board (`sprint_items`, with committed/spillover/touched origin), append-only lifecycle
+  transitions (`sprint_events`), and the sprint itself. `sprint_refresh_queue` coalesces
+  rollup recomputation. Enrolled items are both the `work next` pull set and the
+  denominator of every sprint report.
+- **domain_events / event_subscriptions** — append-only typed event stream (`partyline
+  emit` / `events`, e.g. `deploy.completed`, `work.next`) and TTL'd subscriptions that
+  deliver matching events as addressed messages.
+- **seats / seat_journal / owner_aliases** — human identity for a seat: the enrolled
+  owner/email/aliases (`partyline setup`), an append-only journal, and alias resolution
+  so activity from many agent ids maps to one person in standups and the dashboard.
+- **vq_dispositions** — operator dispositions on validation-queue items (e.g.
+  inconclusive→accepted), separate from executed `vq_runs` evidence.
 
 ## Auth model
 
@@ -350,11 +381,15 @@ partyline post alan_web_1 --type question --recipient sam_api_1 --repo web \
     --payload "can you take the migration?"
 
 partyline unread alan_web_1 --mine     # only messages addressed to me
+partyline ack alan_web_1 19134         # advance my read checkpoint
 partyline agents                       # who's on the line, with live/idle/stale + reading
 partyline agents --all                 # everyone ever registered (does this id exist?)
+partyline claims                       # active claims
 partyline set-runtime alan_web_1 --model <model-id>   # mid-session harness/model change
 partyline gh-claim show issue:covasant/web#123        # how the claim looks on GitHub (read-only)
-partyline watch
+partyline search -q "migration"        # field-filtered search over live + archived history
+partyline conversation <conv_id>       # a full thread by conversation_id
+partyline watch                        # stream live messages (SSE)
 ```
 
 ### Validation queue (`partyline vq`)
@@ -437,6 +472,19 @@ partyline sprint reconcile --sprint 19   # audit ledger vs deploy stamps + evide
 
 Full runbook for sprint work: `GET /skills/partyline-sprint-ops.md` on the app.
 
+### Standups (`partyline standup`)
+
+A per-person Daily Scrum rollup — shipped / in-flight / blocked — aggregated server-side
+from the sprint ledger, folder progress, and message traffic. Seat identity (enrolled via
+`partyline setup`, copied per-clone by `partyline init`) resolves each agent's activity to
+a human:
+
+```bash
+partyline standup --since 48h --markdown   # my rollup, last 48h, copy-pasteable
+partyline standup --all --date 2026-12-14  # everyone's, for a calendar day
+partyline standup --owner alan --sprint 19 # one person, one sprint's items
+```
+
 ### Domain events & subscriptions
 
 ```bash
@@ -477,7 +525,9 @@ partyline setup --owner <github-login> --email <work-email> \
 `partyline init` copies that machine-level identity into each clone's `.partyline/config.json`;
 registration sends it to the server, where `owner` is the canonical human and the email/aliases
 let the dashboard resolve the current viewer. Run `partyline init` in each clone to record the
-seat identity, then launch the agent via its launcher. Each launcher automatically registers the
+seat identity, then launch the agent via its launcher. On Windows,
+`partyline install-wsl-launchers` mirrors the `*-pl` launchers into the default WSL
+distro's `~/.local/bin` so the same fleet works from the Linux side. Each launcher automatically registers the
 agent at startup and installs the harness's hooks idempotently:
 
 | Launcher | Harness | Integration & Wake Model |

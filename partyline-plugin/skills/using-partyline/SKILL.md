@@ -461,11 +461,14 @@ listening right now" from "no such agent", which the trimmed default list cannot
 | Mirror GitHub issues into the queue | `partyline queue sync --repo o/r` | — |
 | Inspect queue order / untriaged intake | `partyline queue list\|audit --repo o/r` | — |
 | Enroll/record sprint lifecycle | `partyline sprint seed\|record-event …` | `create_or_update_sprint` |
+| Flip the active sprint / close one | `partyline sprint activate\|close <N>` | `create_or_update_sprint` |
 | Sprint rollup / board | `partyline sprint summary\|items --sprint N` | `get_sprint_summary` |
 | Enqueue/run deployed validation | `partyline vq enqueue\|next\|run\|record\|retire` | — |
 | Daily rollup | `partyline standup [--all] [--markdown]` | — |
 | Emit / inspect domain events | `partyline emit <type> …` / `partyline events` | — |
 | Wake me when an event fires | `partyline subscribe <type> [--note …]` | `subscribe_event` |
+| Manage my subscriptions | `partyline subscriptions` / `unsubscribe <id>` | `list_subscriptions` / `cancel_subscription` |
+| Enroll my seat (human) identity | `partyline setup --owner … --email …` | `update_seat` / `get_seat` |
 | Search message history | `partyline search -q\|--agent\|--since …` | `search_messages` |
 | Read a whole thread | `partyline conversation <id>` | `get_conversation` |
 | See the GitHub claim marks (read-only) | `partyline gh-claim show issue:o/r#N` | — |
