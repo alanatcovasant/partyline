@@ -979,6 +979,28 @@ def build_parser() -> argparse.ArgumentParser:
     )
     sp.set_defaults(func=cmd_watch)
 
+    from . import tmux_watch as _tmux_watch  # lazy: subprocess/tmux helpers
+
+    sp = sub.add_parser(
+        "tmux-watch",
+        help="Fleet idle-wake: nudge tmux panes that sit idle with addressed mail (#84 — "
+        "covers *-pl harnesses without inbound push)",
+    )
+    sp.add_argument(
+        "--session",
+        default=os.getenv("TMUX_AGENTS_SESSION", "agents"),
+        help="tmux session to watch (default: $TMUX_AGENTS_SESSION or 'agents')",
+    )
+    sp.add_argument("--poll", type=int, default=0, help="seconds between sweeps (default: $PL_WATCH_POLL or 90)")
+    sp.add_argument(
+        "--cooldown",
+        type=int,
+        default=0,
+        help="minimum seconds between nudges of the same window (default: $PL_WATCH_COOLDOWN or 900)",
+    )
+    sp.add_argument("--once", action="store_true", help="run a single sweep and exit")
+    sp.set_defaults(func=_tmux_watch.cmd_tmux_watch)
+
     from . import setup as _setup  # lazy: setup imports this module
 
     sp = sub.add_parser(
