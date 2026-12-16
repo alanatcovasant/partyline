@@ -285,18 +285,31 @@ def next_item(body: Next) -> dict:
     from . import db
     from . import sprint as sprint_mod
 
+    cur = sprint_mod.get_current_sprint()
+    active_sprint = cur["sprint_number"] if cur else None
     sprint_no = body.sprint
     if sprint_no == 0:
-        cur = sprint_mod.get_current_sprint()
-        if not cur:
+        if cur is None:
             raise LookupError("no active sprint to scope the pull to; pull unscoped instead (work next --all)")
-        sprint_no = cur["sprint_number"]
+        sprint_no = active_sprint
     # Sprint scope is a join, not a second pass: only issues enrolled on that board are even candidates.
     join_sql, join_args = "", []
     if sprint_no is not None:
         join_sql = (" JOIN sprint_items si ON si.sprint_number = %s AND lower(si.repo) = lower(w.repo)"
                     " AND si.issue_number = w.number")
         join_args = [sprint_no]
+    # #98 (Alan, 2026-12-16): `use-case` keeps excluding globally EXCEPT for items on the ACTIVE sprint
+    # board that are fully triaged (band+points+cluster) and carry none of needs-spec/pending-deploy/deployed.
+    # excluded_by is first-match, so the disqualifiers are checked on the labels array — a row whose
+    # excluded_by is 'use-case' can still carry pending-deploy.
+    uc_sql, uc_args = "", []
+    if active_sprint is not None:
+        uc_sql = (" OR (w.excluded_by = 'use-case' AND w.cluster IS NOT NULL"
+                  " AND NOT EXISTS (SELECT 1 FROM jsonb_array_elements_text(w.labels) lbl"
+                  "                WHERE lower(lbl) IN ('needs-spec','pending-deploy','deployed'))"
+                  " AND EXISTS (SELECT 1 FROM sprint_items si2 WHERE si2.sprint_number = %s"
+                  "             AND lower(si2.repo) = lower(w.repo) AND si2.issue_number = w.number))")
+        uc_args = [active_sprint]
 
     with db.get_pool().connection() as conn:
         agent = _registered(conn, body.agent_id)
@@ -310,8 +323,10 @@ def next_item(body: Next) -> dict:
         scope_sql, scope_args = _scope_sql(body.queue, agent["repo"])
         ready = conn.execute(
             _SELECT + join_sql +
-            " WHERE w.gh_state='open' AND c.agent_id IS NULL AND w.external_claim IS NULL AND w.excluded_by IS NULL"
-            " AND w.band IS NOT NULL AND w.points IS NOT NULL" + scope_sql, join_args + scope_args).fetchall()
+            " WHERE w.gh_state='open' AND c.agent_id IS NULL AND w.external_claim IS NULL"
+            " AND (w.excluded_by IS NULL" + uc_sql + ")"
+            " AND w.band IS NOT NULL AND w.points IS NOT NULL" + scope_sql,
+            join_args + uc_args + scope_args).fetchall()
         conn.commit()
     for unit in form_clusters(ready)[:25]:
         ok, _rows, _blocker = db.claim_targets(
@@ -408,7 +423,9 @@ def audit(repo: str | None = None) -> dict:
 
 
 def purge_test_repo(repo: str) -> dict:
-    """Delete mirror rows of a reserved test repo (`zz/...`); real repos' rows are never purged here."""
+    """Delete mirror rows of a reserved test repo (`zz/...`); real repos' rows are never purged here.
+    Sprint-board rows a test repo materialized (enrollment events, board items) go too — a `zz/` issue
+    must not linger on a real sprint's board after a validation run."""
     from . import db
 
     if not repo.strip().lower().startswith(TEST_PREFIX):
@@ -416,5 +433,7 @@ def purge_test_repo(repo: str) -> dict:
     with db.get_pool().connection() as conn:
         n = conn.execute("DELETE FROM work_items WHERE lower(repo) = %s", (repo.strip().lower(),)).rowcount
         conn.execute("DELETE FROM claims WHERE lower(resource_path) LIKE %s", (f"issue:{repo.strip().lower()}#%",))
+        si = conn.execute("DELETE FROM sprint_items WHERE lower(repo) = %s", (repo.strip().lower(),)).rowcount
+        se = conn.execute("DELETE FROM sprint_events WHERE lower(repo) = %s", (repo.strip().lower(),)).rowcount
         conn.commit()
-        return {"repo": repo, "deleted_items": n}
+        return {"repo": repo, "deleted_items": n, "deleted_sprint_items": si, "deleted_sprint_events": se}

@@ -129,20 +129,26 @@ if sp:
     check("NEG1: no untagged connections owned by the app SP", not bad,
           f"untagged={bad} sp={sp}")
 
-# POS3 — the jobs carry their tags in the deployed bundle.
-tags = {}
+# POS3 — the jobs carry their tags in the deployed bundle. Dev-mode prefixes job
+# names ("[dev <user>] partyline_retention"), so match by suffix; same-named
+# orphans from earlier states get reported but only the tagged bundle-managed
+# one is required.
+want = {"partyline_retention": "retention", "partyline_example_progress": "example"}
 try:
+    tagged, untagged = {}, []
     for job in w.jobs.list():
-        if job.settings and job.settings.name in ("partyline_retention", "partyline_example_progress"):
-            tags[job.settings.name] = dict(job.settings.tags or {})
+        name = getattr(job.settings, "name", None) if job.settings else None
+        for suffix in want:
+            if name and name.endswith(suffix):
+                t = dict(job.settings.tags or {})
+                (tagged.setdefault(suffix, t) if t.get("product") == "partyline"
+                 else untagged.append(name))
 except Exception as e:
     skip("POS3: jobs carry product/activity tags", f"jobs.list failed: {e}")
 else:
     check("POS3: retention + example jobs carry product/activity tags",
-          tags.get("partyline_retention", {}).get("activity") == "retention"
-          and tags.get("partyline_example_progress", {}).get("activity") == "example"
-          and all(t.get("product") == "partyline" for t in tags.values()),
-          f"tags={tags}")
+          all(tagged.get(suffix, {}).get("activity") == act for suffix, act in want.items()),
+          f"tagged={tagged} same-named-untagged={untagged}")
 
 conn.close()
 print(f"\n{len(failed)} FAILED, {len(inconclusive)} inconclusive"
