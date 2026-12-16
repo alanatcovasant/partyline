@@ -42,7 +42,7 @@ def _conninfo(endpoint_name: str) -> tuple[str, dict]:
     token = w.postgres.generate_database_credential(endpoint=endpoint_name).token
     conninfo = (
         f"host={host} port=5432 dbname=databricks_postgres "
-        f"user={user} sslmode=require"
+        f"user={user} sslmode=require application_name=partyline.retention"
     )
     return conninfo, {"password": token}
 

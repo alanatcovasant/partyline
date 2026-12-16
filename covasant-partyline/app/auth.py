@@ -52,8 +52,10 @@ async def resolve_author(request: Request) -> str | None:
         # The forwarded value is the user's OAuth access token (Databricks Apps do not use
         # PATs). Passing it as `token` sends it as an Authorization: Bearer header, which
         # is what the workspace API expects to resolve the caller's identity.
+        from .db import _app_version  # lazy: keeps this module import-light
+
         me = await run_in_threadpool(
-            lambda: WorkspaceClient(token=token).current_user.me()
+            lambda: WorkspaceClient(token=token, product="partyline", product_version=_app_version()).current_user.me()
         )
         author = me.user_name or me.display_name
         if author:

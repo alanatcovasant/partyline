@@ -98,7 +98,8 @@ class NotifyHub:
             # connect_timeout bounds the handshake; TCP keepalives make the kernel surface
             # a silently-dropped socket as an error so we reconnect instead of hanging in
             # notifies() forever (which would stop all push delivery with no signal).
-            "connect_timeout=10 "
+            # application_name tags this long-lived conn for cost attribution (#tagging).
+            "connect_timeout=10 application_name=partyline.notify "
             "keepalives=1 keepalives_idle=30 keepalives_interval=10 keepalives_count=3"
         )
         while not self._stop.is_set():
