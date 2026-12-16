@@ -33,6 +33,12 @@ exists — a missing host prerequisite, not a defect):
   POS4  `tmux-watch --session <detected> --once` completes a real sweep and exits 0.
   NEG6  `tmux-watch --session zz-no-such-session --once` also exits 0 — a missing tmux
         session is a skip, not a crash.
+  POS7  (#92) `tmux-watch --once` run with cwd=$HOME and PARTYLINE_URL unset resolves
+        the real app via ~/.partyline/user.json — exit 0, no 'unreachable', no
+        'no app URL resolved'. INCONCLUSIVE when the host has no user.json url.
+  NEG7  (#92) with every URL source disabled (HOME redirected to an empty dir, cwd
+        inside it, PARTYLINE_URL unset) the command refuses loudly — nonzero exit,
+        'no app URL resolved' in output, never a silent localhost sweep.
 
 Prints PASS/FAIL per case; exits 1 on any failure, 2 if a live leg was inconclusive.
 """
@@ -201,6 +207,42 @@ if LIVE:
                        capture_output=True, text=True, timeout=120, env=env, cwd=ROOT)
     check("live NEG6: nonexistent session exits 0 (skip, not crash)",
           r.returncode == 0, r.stdout.strip()[-120:])
+
+    # #92: the daemon's natural cwd is NOT a clone — from $HOME the config walk-up
+    # finds nothing and user.json must carry the URL; with nothing anywhere the
+    # command must refuse loudly instead of silently sweeping localhost.
+    import tempfile  # noqa: E402
+
+    home = os.path.expanduser("~")
+    user_url = ""
+    try:
+        user_url = json.loads((Path(home) / ".partyline" / "user.json").read_text()).get("url") or ""
+    except (OSError, ValueError):
+        pass
+    env_nourl = {k: v for k, v in env.items() if k != "PARTYLINE_URL"}
+    if user_url:
+        r = subprocess.run([sys.executable, "-m", "covasant_partyline.cli",
+                            "tmux-watch", "--once"],
+                           capture_output=True, text=True, timeout=120, env=env_nourl, cwd=home)
+        out = r.stdout + r.stderr
+        check("live POS7: non-clone cwd resolves the app via user.json",
+              r.returncode == 0 and "unreachable" not in out
+              and "no app URL resolved" not in out,
+              out.strip()[-160:])
+    else:
+        skip("live POS7: non-clone cwd resolves the app via user.json",
+             "no url in ~/.partyline/user.json — host not onboarded")
+
+    with tempfile.TemporaryDirectory() as empty_home:
+        env_dead = {**env_nourl, "HOME": empty_home}
+        r = subprocess.run([sys.executable, "-m", "covasant_partyline.cli",
+                            "tmux-watch", "--once"],
+                           capture_output=True, text=True, timeout=120,
+                           env=env_dead, cwd=empty_home)
+        out = r.stdout + r.stderr
+        check("live NEG7: no resolvable URL refuses loudly, never silent localhost",
+              r.returncode != 0 and "no app URL resolved" in out,
+              out.strip()[-160:])
 
 print(f"\n{len(failed)} FAILED, {len(inconclusive)} inconclusive"
       if failed or inconclusive else "\nALL PASS")

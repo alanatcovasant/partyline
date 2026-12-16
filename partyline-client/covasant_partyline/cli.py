@@ -977,7 +977,7 @@ def build_parser() -> argparse.ArgumentParser:
         "being re-armed every few minutes. Each beat wakes a stdout-driven monitor "
         "(Claude Code's Monitor), so leave it off there",
     )
-    sp.set_defaults(func=cmd_watch)
+    sp.set_defaults(func=cmd_watch, watch_daemon=True)
 
     from . import tmux_watch as _tmux_watch  # lazy: subprocess/tmux helpers
 
@@ -999,7 +999,7 @@ def build_parser() -> argparse.ArgumentParser:
         help="minimum seconds between nudges of the same window (default: $PL_WATCH_COOLDOWN or 900)",
     )
     sp.add_argument("--once", action="store_true", help="run a single sweep and exit")
-    sp.set_defaults(func=_tmux_watch.cmd_tmux_watch)
+    sp.set_defaults(func=_tmux_watch.cmd_tmux_watch, watch_daemon=True)
 
     from . import setup as _setup  # lazy: setup imports this module
 
@@ -1040,7 +1040,21 @@ def main(argv: list[str] | None = None) -> None:
     cfg = _load_config()
 
     # URL: --url > PARTYLINE_URL env > config > localhost default.
-    args.url = args.url or os.getenv("PARTYLINE_URL") or cfg.get("url") or "http://localhost:8000"
+    args.url = args.url or os.getenv("PARTYLINE_URL") or cfg.get("url")
+    if not args.url and getattr(args, "watch_daemon", False):
+        # watch/tmux-watch are host-level daemons whose natural cwd is NOT a clone,
+        # so the config walk-up finds nothing and the old chain silently fell to
+        # localhost:8000 — a watcher that skipped every sweep forever (#92). The
+        # machine-level user.json is the last source before refusing loudly.
+        args.url = _load_user_config().get("url")
+        if not args.url:
+            raise SystemExit(
+                "no app URL resolved — pass --url or export PARTYLINE_URL "
+                "(checked --url, PARTYLINE_URL, .partyline/config.json up from "
+                "cwd, and ~/.partyline/user.json); refusing to run a silent "
+                "localhost:8000 watcher"
+            )
+    args.url = args.url or "http://localhost:8000"
 
     # A stale exported PARTYLINE_TOKEN outranks the mint below and would 401 every call
     # with an empty body — drop it loudly before deciding how to authenticate.
@@ -1053,10 +1067,17 @@ def main(argv: list[str] | None = None) -> None:
     # Resolve the profile for remote apps even when PARTYLINE_TOKEN is already set: it's
     # what lets the long-lived `watch` stream re-mint a fresh token on each reconnect
     # (resolve_stream_token) instead of dying when the initial token expires (~1h).
+    user_cfg = _load_user_config()
     args.profile = (
         None
         if is_local
-        else (args.profile or cfg.get("databricksProfile") or os.getenv("DATABRICKS_CONFIG_PROFILE") or "dev-eastus2")
+        else (
+            args.profile
+            or cfg.get("databricksProfile")
+            or user_cfg.get("profile") or user_cfg.get("databricksProfile")
+            or os.getenv("DATABRICKS_CONFIG_PROFILE")
+            or "dev-eastus2"
+        )
     )
     if not os.getenv("PARTYLINE_TOKEN") and args.profile:
         token = _mint_token(args.profile)
