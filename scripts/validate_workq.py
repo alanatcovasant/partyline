@@ -185,9 +185,48 @@ s, got = nxt(drain[0], queue=REPO)
 check("NEG: a 16-point cluster is split at the 13-point cap (one member, not both)",
       s == 200 and len(got["members"]) == 1 and got["members"][0]["source_ref"].split("#")[1] in ("4", "5"), f"{s} {got}")
 
+# --- #98: `use-case` keeps items out of work next UNLESS the item is enrolled on the ACTIVE sprint
+#     board AND fully triaged (band + points + cluster) AND free of needs-spec/pending-deploy/deployed ---
+call("DELETE", f"/api/queue?repo={REPO}")
+uc1, uc2, uc3 = ("zz_workq_validate_uc1", "zz_workq_validate_uc2", "zz_workq_validate_uc3")
+for ag in (uc1, uc2, uc3):
+    call("POST", "/api/agents", {"agent_id": ag, "owner": "validate", "repo": "workq-validate"})
+s, cur = call("GET", "/api/sprint/current")
+check("an active sprint exists to key the use-case override on", s == 200, f"{s} {cur}")
+active = cur["sprint_number"] if s == 200 else None
+sync([iss(1, ["P1", "sp-1", "cluster:c", "use-case"]),                   # enrolled + qualified
+      iss(2, ["P1", "sp-1", "use-case"]),                              # enrolled, no cluster
+      iss(3, ["P1", "sp-1", "cluster:x", "use-case", "needs-spec"]),   # enrolled, disqualified
+      iss(4, ["P1", "sp-1", "cluster:x", "use-case", "pending-deploy"]),  # excluded_by first-matches
+      iss(5, ["P1", "sp-1", "cluster:x", "use-case"]),                 # 'use-case' but labels guard
+      iss(6, ["P3", "sp-1", "cluster:d", "use-case"])])                # enrolled + qualified
+check("use-case still reports excluded in the mirror for every item",
+      all(v == "excluded" for v in states().values()), str(states()))
+if active is not None:
+    for n in (1, 2, 3, 4, 6):
+        s, ev = call("POST", f"/api/sprint/{active}/events",
+                     {"issue_number": n, "repo": REPO, "event_type": "planned",
+                      "agent_id": uc1, "payload": {"origin": "committed"}})
+        check(f"sprint enrollment for #{n} is accepted", s == 200, f"{s} {ev}")
+    s, got = nxt(uc1, queue=REPO, sprint=active)
+    check("POS: a sprint-scoped pull hands out enrolled+triaged use-case #1",
+          s == 200 and got["source_ref"].endswith("#1"), f"{s} {got}")
+    s, got = nxt(uc2, queue=REPO)
+    check("POS: an unscoped pull sees through use-case on the active board too (#6)",
+          s == 200 and got["source_ref"].endswith("#6"), f"{s} {got}")
+    s, _ = nxt(uc3, queue=REPO, sprint=active)
+    check("NEG: no-cluster (2), needs-spec (3), pending-deploy (4), unenrolled (5) stay out — 404",
+          s == 404, str(s))
+    s, _ = nxt(uc3, queue=REPO)
+    check("NEG: unscoped pull also finds nothing left", s == 404, str(s))
+
 s, pr = call("DELETE", f"/api/queue?repo={REPO}")
 check("cleanup: purge removes the test repo's entries", s == 200 and pr["deleted_items"] >= 1, f"{s} {pr}")
 check("cleanup: nothing left", call("GET", f"/api/queue?repo={REPO}")[1] == [], "")
+if active is not None:
+    s, board = call("GET", f"/api/sprint/{active}/items", )
+    zz = [i for i in board if s == 200 and str(i.get("repo", "")).startswith("zz/")]
+    check("cleanup: no zz/ rows linger on the real sprint board", s == 200 and not zz, f"{s} {zz[:2]}")
 s, cl = call("GET", "/api/claims")
 check("cleanup: no claim left on the test repo",
       s == 200 and not [x for x in cl if x["resource_path"].startswith(f"issue:{REPO}#")], "")

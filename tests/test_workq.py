@@ -288,6 +288,47 @@ async def test_work_next_claims_a_whole_cluster_or_nothing(line):
 
 
 @pytest.mark.anyio
+async def test_use_case_is_ignored_for_triaged_items_on_the_active_board(line):
+    """#98: `use-case` stays a global exclusion EXCEPT items on the active sprint board that are fully
+    triaged (P*/band + sp-* + cluster:*) and carry none of needs-spec/pending-deploy/deployed."""
+    c, a, b = line.client, line.ag["a"], line.ag["b"]
+    # the override keys on the ACTIVE sprint board — resolve it the way next_item does
+    active = (await c.get("/api/sprint/current")).json()["sprint_number"]
+    await line.sync([
+        line.iss(1, ["P1", "sp-1", "cluster:c", "use-case"]),                        # qualified + enrolled
+        line.iss(2, ["P1", "sp-1", "use-case"]),                                     # enrolled, no cluster
+        line.iss(3, ["P1", "sp-1", "cluster:x", "use-case", "needs-spec"]),          # disqualified
+        # #4's excluded_by is first-match 'use-case', yet pending-deploy must still disqualify it
+        line.iss(4, ["P1", "sp-1", "cluster:x", "use-case", "pending-deploy"]),
+        line.iss(5, ["P1", "sp-1", "cluster:x", "use-case"]),                        # qualified, NOT enrolled
+        line.iss(6, ["P3", "sp-1", "cluster:d", "use-case"]),                        # qualified + enrolled
+    ])
+    for n in (1, 2, 3, 4, 6):
+        r = await c.post(f"/api/sprint/{active}/events",
+                         json={"issue_number": n, "repo": line.repo, "event_type": "planned",
+                               "agent_id": a, "payload": {"origin": "committed"}})
+        assert r.status_code == 200, r.text
+    st = await line.states()   # the label itself still drives the reported state — display unchanged
+    assert st == {"1": "excluded", "2": "excluded", "3": "excluded",
+                  "4": "excluded", "5": "excluded", "6": "excluded"}
+    # POSITIVE: a sprint-scoped pull hands out #1 despite `use-case`
+    r = await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo, "sprint": active})
+    assert r.status_code == 200 and r.json()["source_ref"] == f"{line.repo}#1", r.text
+    # POSITIVE: an UNSCOPED pull also sees through the label — the override keys on the ACTIVE board
+    r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo})
+    assert r.status_code == 200 and r.json()["source_ref"] == f"{line.repo}#6", r.text
+    # NEGATIVE: nothing else qualifies — #2 has no cluster, #3/#4 carry disqualifying labels (and #4's
+    # excluded_by is 'use-case' first-match: the labels array, not the stored field, is the guard),
+    # #5 is triaged but not enrolled — a third seat gets the empty-queue 404
+    third = f"wq_uc_{line.repo[-8:]}"
+    await c.post("/api/agents", json={"agent_id": third, "owner": "test", "repo": line.repo.split("/")[1]})
+    r = await c.post("/api/queue/next", json={"agent_id": third, "queue": line.repo})
+    assert r.status_code == 404
+    r = await c.post("/api/queue/next", json={"agent_id": third, "queue": line.repo, "sprint": active})
+    assert r.status_code == 404
+
+
+@pytest.mark.anyio
 async def test_sprint_scoped_pull_is_journaled(line):
     c, a, b = line.client, line.ag["a"], line.ag["b"]
     await line.sync([line.iss(1, ["P0", "sp-8"]), line.iss(2, ["P3", "sp-1"])])
