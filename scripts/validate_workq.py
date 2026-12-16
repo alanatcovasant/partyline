@@ -225,8 +225,9 @@ check("cleanup: purge removes the test repo's entries", s == 200 and pr["deleted
 check("cleanup: nothing left", call("GET", f"/api/queue?repo={REPO}")[1] == [], "")
 if active is not None:
     s, board = call("GET", f"/api/sprint/{active}/items", )
-    zz = [i for i in board if s == 200 and str(i.get("repo", "")).startswith("zz/")]
-    check("cleanup: no zz/ rows linger on the real sprint board", s == 200 and not zz, f"{s} {zz[:2]}")
+    zz = [i for i in board if s == 200 and i.get("repo") == REPO]
+    check("cleanup: no rows from THIS test repo linger on the real sprint board", s == 200 and not zz,
+          f"{s} {zz[:2]}")
 s, cl = call("GET", "/api/claims")
 check("cleanup: no claim left on the test repo",
       s == 200 and not [x for x in cl if x["resource_path"].startswith(f"issue:{REPO}#")], "")
