@@ -7,6 +7,10 @@ resources:
     retention_job:
       name: partyline_retention
 
+      tags:
+        product: partyline
+        activity: retention
+
       trigger:
         periodic:
           interval: 1

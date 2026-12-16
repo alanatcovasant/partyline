@@ -60,7 +60,7 @@ def _resolve() -> tuple[str, dict, str | None]:
     host = ep.status.hosts.host
     user = w.current_user.me().user_name  # the deploying user = table owner
     token = w.postgres.generate_database_credential(endpoint=endpoint).token
-    conninfo = f"host={host} port=5432 dbname=databricks_postgres user={user} sslmode=require"
+    conninfo = f"host={host} port=5432 dbname=databricks_postgres user={user} sslmode=require application_name=partyline.deploy"
 
     sp_client_id = None
     app_name = os.environ.get("APP_NAME", "mcp-covasant-partyline")

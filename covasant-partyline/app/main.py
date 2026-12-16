@@ -214,6 +214,55 @@ async def hosted_skill(name: str) -> Response:
     )
 
 
+# Cost attribution: route → Lakebase application_name sub-tag. The pool re-stamps
+# application_name on every checkout (db._ActivityPool), so this contextvar is all a
+# request needs to set — every query it runs is then attributed in pg_stat_activity.
+# Ordered by specificity: /api/agents/<id>/unread is mail-check traffic (messaging),
+# not agent coordination.
+_ACTIVITY_PREFIXES = (
+    ("/api/vq", "validation"),
+    ("/api/queue", "triage"),
+    ("/api/sprint", "triage"),
+    ("/api/work", "triage"),
+    ("/api/claims", "coordination"),
+    ("/api/seats", "coordination"),
+    ("/api/agents", "coordination"),
+    ("/api/progress", "coordination"),
+    ("/api/standup", "reporting"),
+    ("/api/diagnostics", "reporting"),
+    ("/api/metrics", "reporting"),
+    ("/api/health", "reporting"),
+    ("/api/whoami", "reporting"),
+    ("/api/messages", "messaging"),
+    ("/api/stream", "messaging"),
+    ("/api/search", "messaging"),
+    ("/api/conversations", "messaging"),
+    ("/api/checkpoints", "messaging"),
+    ("/api/events", "messaging"),
+    ("/api/webhooks", "messaging"),
+    ("/api/subscriptions", "messaging"),
+    ("/mcp", "mcp"),
+)
+
+
+def _activity_for_path(path: str) -> str:
+    if path.startswith("/api/agents/") and path.endswith("/unread"):
+        return "messaging"
+    for prefix, act in _ACTIVITY_PREFIXES:
+        if path.startswith(prefix):
+            return act
+    return "api" if path.startswith("/api") else "web"
+
+
+@app.middleware("http")
+async def _activity_tagging(request, call_next):
+    token = db.set_activity(_activity_for_path(request.url.path))
+    try:
+        return await call_next(request)
+    finally:
+        db.reset_activity(token)
+
+
 @app.middleware("http")
 async def _request_logging(request, call_next):
     request_id = request.headers.get("x-request-id") or uuid4().hex[:12]

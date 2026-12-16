@@ -9,6 +9,10 @@ resources:
     example_progress_job:
       name: partyline_example_progress
 
+      tags:
+        product: partyline
+        activity: example
+
       # Job-level parameters -> widgets in the notebook. Blank agent_id => derived per run.
       parameters:
         - name: app_name

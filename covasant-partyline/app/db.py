@@ -13,6 +13,8 @@ auth.py — and stamped into ``messages.author``.
 
 from __future__ import annotations
 
+import contextlib
+import contextvars
 import difflib
 import json
 import logging
@@ -37,6 +39,50 @@ NOTIFY_CHANNEL = "partyline"
 # every connection sets search_path to it, and init_schema creates it first.
 APP_SCHEMA = "partyline"
 
+# --------------------------------------------------------------------------- #
+# Cost attribution (consumption tagging)
+# --------------------------------------------------------------------------- #
+# Every Lakebase connection the app opens carries application_name=partyline —
+# visible in pg_stat_activity and Lakebase monitoring, it's what lets a DBU/CU
+# spike be attributed back to this service. Request-scoped work refines it to
+# partyline.<activity> (messaging, validation, triage, ...) via the contextvar
+# below: the HTTP middleware in main.py maps the route to an activity, and the
+# pool stamps it onto every checked-out connection. Internal callers (the LISTEN
+# fan-out, the migrate script, the retention job) set their own fixed names.
+
+_activity: contextvars.ContextVar[str] = contextvars.ContextVar("partyline_activity", default="")
+
+
+def set_activity(name: str) -> contextvars.Token:
+    """Scope the Lakebase application_name to ``partyline.<name>`` for this task."""
+    return _activity.set(name)
+
+
+def reset_activity(token: contextvars.Token) -> None:
+    _activity.reset(token)
+
+
+def application_name() -> str:
+    """``partyline`` or ``partyline.<activity>`` when a request middleware scoped one."""
+    act = _activity.get()
+    return f"partyline.{act}" if act else "partyline"
+
+
+class _ActivityPool(ConnectionPool):
+    """ConnectionPool that re-stamps ``application_name`` on every checkout.
+
+    application_name is a session GUC that survives COMMIT, so a request-scoped
+    sub-tag would linger on a pooled connection and mislabel the next borrower —
+    re-stamp per checkout instead of per-connect.
+    """
+
+    @contextlib.contextmanager
+    def connection(self, *args, **kwargs):
+        with super().connection(*args, **kwargs) as conn:
+            conn.execute("SELECT set_config('application_name', %s, false)", (application_name(),))
+            yield conn
+
+
 _pool: ConnectionPool | None = None
 _pool_opened = False
 _workspace_client = None
@@ -54,13 +100,24 @@ _TOKEN_SAFETY_MARGIN_SECS = 300.0  # refresh this long before the real expiry
 _TOKEN_FALLBACK_TTL_SECS = 600.0  # used when expiration_time is missing/unparseable
 
 
+def _app_version() -> str:
+    try:
+        from .__version__ import __version__
+
+        return __version__
+    except ImportError:
+        return "dev"
+
+
 def _ws():
     global _workspace_client
     with _ws_lock:
         if _workspace_client is None:
             from databricks.sdk import WorkspaceClient
 
-            _workspace_client = WorkspaceClient()
+            # product/product_version become the User-Agent on every control-plane
+            # call (Lakebase credential mints) — tagged in workspace audit logs.
+            _workspace_client = WorkspaceClient(product="partyline", product_version=_app_version())
         return _workspace_client
 
 
@@ -124,7 +181,7 @@ def _conninfo() -> str:
     # socket as an error instead of a pooled connection that hangs on first use.
     return (
         f"dbname={pg_database} user={pg_user} host={pg_host} port={pg_port} "
-        f"sslmode={pg_sslmode} connect_timeout=10 "
+        f"sslmode={pg_sslmode} connect_timeout=10 application_name=partyline "
         "keepalives=1 keepalives_idle=30 keepalives_interval=10 keepalives_count=3"
     )
 
@@ -163,7 +220,7 @@ def get_pool() -> ConnectionPool:
             # Deployed: OAuth token rotation via Lakebase credential minting.
             kwargs["connection_class"] = OAuthConnection
             kwargs["max_lifetime"] = 2700  # 45m: recycle before the ~1h token expiry
-        _pool = ConnectionPool(**kwargs)
+        _pool = _ActivityPool(**kwargs)
     # Self-heal: open the pool on first use if startup never did (e.g. PG* env injected
     # after the startup window — otherwise the pool stays constructed-but-closed and every
     # query fails forever until a manual restart). open() is idempotent on an already-open
