@@ -265,6 +265,9 @@ def cmd_setup(a: argparse.Namespace) -> None:
             ("url", a.url_),
             ("profile", a.profile_),
             ("host", a.host_),
+            ("metewrightUrl", getattr(a, "metewright_url", None)),
+            ("metewrightToken", getattr(a, "metewright_token", None)),
+            ("metewrightTokenEnv", getattr(a, "metewright_token_env", None)),
         ) if v}
     )
     if a.alias:
@@ -301,17 +304,20 @@ def cmd_setup(a: argparse.Namespace) -> None:
     install_wsl_launchers(strict=False)
 
     # Quota reporting (#101): the *-pl launchers auto-report the host's
-    # AI-subscription seats at session start — but only when local metewright
-    # serves its API. Report what this host can do so the operator knows.
+    # AI-subscription seats at session start — but only when metewright's API
+    # answers at the configured URL. Report what this host can do so the
+    # operator knows.
+    mw_url = cli.resolve_metewright_url()
     if cli._metewright_api_quotas() is not None:
-        print(f"quota reporting: local metewright API live at {cli._METEWRIGHT_API} — "
+        print(f"quota reporting: metewright API live at {mw_url} — "
               "*-pl launchers auto-report seat quota at session start")
     elif shutil.which("metewright"):
         print("quota reporting: `metewright` is on PATH but its API isn't serving — "
               "launchers will auto-report once `metewright-serve` runs")
     else:
-        print("quota reporting: no local metewright — launchers silently skip it; "
-              'install metewright or use `partyline quota --subscription "<label>"`')
+        print(f"quota reporting: nothing at {mw_url} — launchers silently skip it; "
+              "install metewright, or set --metewright-url to a remote instance "
+              '(use `partyline quota --subscription "<label>"` to report manually)')
 
     print(
         "\nNext: in each clone run `partyline init`, then start Claude with `claude-pl` "

@@ -8,7 +8,9 @@ flagged quota_stale instead of trusted; a manual subscription label renders as-i
 --clear semantics (quota=null) wipe the snapshot; the row survives a re-register;
 and `partyline register` auto-reports quota when METEWRIGHT_URL serves /v1/quotas;
 the summary also shows only the seat matching the agent's own harness provider
-(`+N more` hints at the rest of the host's seats).
+(`+N more` hints at the rest of the host's seats); and a remote metewright
+configured via user.json metewrightUrl+metewrightToken drives the same push
+with a bearer header.
 Negative: an empty body is 422, an unknown agent is 404, an agent that never
 reported shows quota_summary=null rather than a fabricated reading, an
 unauthenticated call is refused, a dead metewright endpoint degrades silently
@@ -166,7 +168,10 @@ MW_BODY = json.dumps({"seats": [{"seat": "claude/default/primary", "state": "ava
 
 
 class _MwHandler(http.server.BaseHTTPRequestHandler):
+    last_auth = None
+
     def do_GET(self):
+        _MwHandler.last_auth = self.headers.get("Authorization")
         if self.path == "/v1/quotas":
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
@@ -219,6 +224,25 @@ else:
     check("NEG: PARTYLINE_NO_QUOTA=1 opts the host out",
           r.returncode == 0 and row and row.get("quota") is None,
           f"rc={r.returncode} {row and row.get('quota_summary')}")
+
+    # POS: user.json metewrightUrl + metewrightToken resolve without env vars —
+    # the remote-metewright deployment path (e.g. http://100.x.x.x:8780 + bearer).
+    import pathlib
+    import tempfile
+
+    with tempfile.TemporaryDirectory() as home:
+        cfgdir = pathlib.Path(home) / ".partyline"
+        cfgdir.mkdir()
+        (cfgdir / "user.json").write_text(json.dumps(
+            {"metewrightUrl": mw_url, "metewrightToken": "val-token"}))
+        r = register_via_cli("zz_quota_auto_cfg",
+                             {"METEWRIGHT_URL": "", "METEWRIGHT_TOKEN": "", "HOME": home})
+    row = agent_row("zz_quota_auto_cfg")
+    check("POS: user.json metewrightUrl+token drive the auto-report",
+          r.returncode == 0 and row and row.get("quota_summary") == "claude/primary 55% available"
+          and _MwHandler.last_auth == "Bearer val-token",
+          f"rc={r.returncode} auth={_MwHandler.last_auth} "
+          f"{row and row.get('quota_summary')} {r.stderr[-200:]}")
     srv.shutdown()
 
 call("PATCH", f"/api/agents/{A}/quota", {"quota": None})  # leave the seat clean

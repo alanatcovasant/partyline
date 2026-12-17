@@ -170,17 +170,46 @@ def cmd_set_runtime(a: argparse.Namespace) -> None:
     )
 
 
-# Local metewright HTTP API — the collector's evidence is served from loopback
-# (`metewright-serve`); METEWRIGHT_URL overrides the default bind.
-_METEWRIGHT_API = os.getenv("METEWRIGHT_URL", "http://127.0.0.1:8780").rstrip("/")
+# Metewright HTTP API — the collector's evidence is served over HTTP (loopback by
+# default; a remote metewright-serve is fine). Resolution: METEWRIGHT_URL env →
+# clone config metewrightUrl → user config metewrightUrl → loopback default.
+# Auth: METEWRIGHT_TOKEN env → metewrightToken → metewrightTokenEnv (the env var
+# name holding the token — mirrors metewright's own service.auth.read_env).
+_METEWRIGHT_API_DEFAULT = "http://127.0.0.1:8780"
+
+
+def resolve_metewright_url(cfg: dict | None = None) -> str:
+    env = os.getenv("METEWRIGHT_URL")
+    if env:
+        return env.rstrip("/")
+    cfg = _load_config() if cfg is None else cfg
+    url = cfg.get("metewrightUrl") or _load_user_config().get("metewrightUrl")
+    return (url or _METEWRIGHT_API_DEFAULT).rstrip("/")
+
+
+def _metewright_token(cfg: dict | None = None) -> str | None:
+    env = os.getenv("METEWRIGHT_TOKEN")
+    if env:
+        return env
+    cfg = _load_config() if cfg is None else cfg
+    user = _load_user_config()
+    token = cfg.get("metewrightToken") or user.get("metewrightToken")
+    if token:
+        return token
+    env_name = cfg.get("metewrightTokenEnv") or user.get("metewrightTokenEnv")
+    return os.getenv(env_name) if env_name else None
 
 
 def _metewright_api_quotas() -> dict | None:
-    """GET {METEWRIGHT_URL}/v1/quotas — millisecond read of the collector's current
+    """GET {metewright}/v1/quotas — millisecond read of the collector's current
     evidence. None when the service isn't up. The response is the inner `quotas`
     object; wrap it so `_quota_snapshot` sees the same shape as `quotas --json`."""
+    req = urllib.request.Request(f"{resolve_metewright_url()}/v1/quotas")
+    token = _metewright_token()
+    if token:
+        req.add_header("Authorization", f"Bearer {token}")
     try:
-        with urllib.request.urlopen(f"{_METEWRIGHT_API}/v1/quotas", timeout=3) as r:
+        with urllib.request.urlopen(req, timeout=3) as r:
             data = json.loads(r.read() or "null")
     except (OSError, ValueError):
         return None
@@ -285,7 +314,7 @@ def cmd_quota(a: argparse.Namespace) -> None:
         raw = _metewright_quotas()
         if raw is None:
             raise SystemExit(
-                f"quota: no local metewright ({_METEWRIGHT_API} unreachable and `metewright` "
+                f"quota: no metewright reachable ({resolve_metewright_url()} down and `metewright` "
                 'not on PATH; probes must run client-side) — '
                 'pass --subscription "<label>" to report manually')
         body = {"quota": _quota_snapshot(raw)}
@@ -1162,6 +1191,14 @@ def build_parser() -> argparse.ArgumentParser:
         dest="host_",
         help="Databricks workspace URL; lets setup run `databricks auth login` when the profile has no valid login",
     )
+    sp.add_argument("--metewright-url",
+                    help="Metewright API base (default http://127.0.0.1:8780); remembered in "
+                         "~/.partyline/user.json for launcher quota auto-reporting")
+    sp.add_argument("--metewright-token",
+                    help="Bearer token for the metewright API; remembered in user.json")
+    sp.add_argument("--metewright-token-env",
+                    help="Env var name holding the metewright bearer token (mirrors "
+                         "service.auth.read_env) — remembered instead of the token itself")
     sp.set_defaults(func=_setup.cmd_setup)
 
     sp = sub.add_parser(
