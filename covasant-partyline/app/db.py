@@ -1252,8 +1252,9 @@ def _summarize_quota(row: dict) -> dict:
     parts = []
     for s in seats[:3]:
         label = "/".join(p for p in (s.get("provider"), s.get("seat")) if p) or "seat"
-        rem = next((w.get("remaining") for w in s.get("windows") or []
-                    if isinstance(w.get("remaining"), (int, float))), None)
+        rems = [w["remaining"] for w in s.get("windows") or []
+                if isinstance(w.get("remaining"), (int, float))]
+        rem = min(rems) if rems else None  # binding window = lowest remaining
         state = s.get("state") or "unknown"
         parts.append(f"{label} {rem:.0f}% {state}" if rem is not None else f"{label} {state}")
     sub = q.get("subscription")

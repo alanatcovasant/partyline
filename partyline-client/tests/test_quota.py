@@ -7,28 +7,22 @@ import pytest
 from covasant_partyline import cli
 
 
+# Real `metewright quotas --json` shape: one flat row per (seat, window).
 MW_QUOTAS = {
     "quotas": {
         "seats": [
-            {
-                "identity": {"provider": "claude", "account": "default", "seat": "primary"},
-                "state": "available",
-                "freshness": {"fresh": True, "age_seconds": 2.0},
-                "windows": [
-                    {"window_label": "five_hour", "unit": "percent", "used": 13.0,
-                     "limit": 100.0, "remaining": 87.0, "state": "available",
-                     "reset_at": "2026-12-17T03:00:00Z"},
-                    {"window_label": "weekly", "unit": "percent", "used": 38.0,
-                     "limit": 100.0, "remaining": 62.0, "state": "available",
-                     "reset_at": "2026-12-22T00:00:00Z"},
-                ],
-            },
-            {
-                "identity": {"provider": "perplexity", "account": "default", "seat": "primary"},
-                "state": "unknown",
-                "freshness": {"fresh": False},
-                "windows": [],
-            },
+            {"seat": "claude/default/primary", "state": "available",
+             "window": "PT5H/5h", "quota": "87.0/100.0 percent (13% used)",
+             "reset_at": "2026-12-17T03:00:00Z", "avail": "2026-12-17T03:00:00Z",
+             "freshness": "fresh", "observations": 42},
+            {"seat": "claude/default/primary", "state": "available",
+             "window": "P7D/weekly", "quota": "62.0/100.0 percent (38% used)",
+             "reset_at": "2026-12-22T00:00:00Z", "avail": "2026-12-22T00:00:00Z",
+             "freshness": "fresh", "observations": 42},
+            {"seat": "perplexity/default/primary", "state": "unknown",
+             "window": "PT5H/5h", "quota": "0.0/100.0 percent (0% used)",
+             "reset_at": None, "avail": None,
+             "freshness": "stale", "observations": 0},
         ]
     }
 }
@@ -39,14 +33,15 @@ def test_quota_snapshot_normalizes_metewright_payload():
     assert snap["schema"] == "partyline.quota.v1" and snap["source"] == "metewright"
     assert snap["observed_at"]
     assert len(snap["seats"]) == 2
-    seat = snap["seats"][0]
-    assert seat["provider"] == "claude" and seat["seat"] == "primary"
+    seat = next(s for s in snap["seats"] if s["provider"] == "claude")
+    assert seat["seat"] == "primary" and seat["account"] == "default"
     assert seat["state"] == "available" and seat["fresh"] is True
-    assert seat["windows"][0] == {"label": "five_hour", "unit": "percent",
+    assert seat["windows"][0] == {"label": "PT5H/5h", "unit": "percent",
                                 "remaining": 87.0, "state": "available",
                                 "reset_at": "2026-12-17T03:00:00Z"}
     # unknown/stale seats carry their state verbatim — never upgraded
-    assert snap["seats"][1]["state"] == "unknown" and snap["seats"][1]["fresh"] is False
+    other = next(s for s in snap["seats"] if s["provider"] == "perplexity")
+    assert other["state"] == "unknown" and other["fresh"] is False
 
 
 def test_quota_snapshot_tolerates_empty_and_missing_sections():
@@ -59,11 +54,20 @@ def test_metewright_absent_returns_none():
         assert cli._metewright_quotas() is None
 
 
-def test_metewright_failure_exits_loudly():
-    proc = types.SimpleNamespace(returncode=1, stderr="auth_expired", stdout="")
+def test_metewright_partial_probe_failure_still_pushes():
+    """rc!=0 with valid JSON = some probes errored; their seats carry state=unknown
+    and must ship — refusing would hide real evidence."""
+    proc = types.SimpleNamespace(returncode=2, stderr="codex auth_expired", stdout='{"quotas": {"seats": []}}')
+    with mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
+            mock.patch.object(cli.subprocess, "run", return_value=proc):
+        assert cli._metewright_quotas() == {"quotas": {"seats": []}}
+
+
+def test_metewright_unparseable_output_exits_loudly():
+    proc = types.SimpleNamespace(returncode=1, stderr="boom", stdout="not json")
     with mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
             mock.patch.object(cli.subprocess, "run", return_value=proc), \
-            pytest.raises(SystemExit, match="auth_expired"):
+            pytest.raises(SystemExit, match="boom"):
         cli._metewright_quotas()
 
 

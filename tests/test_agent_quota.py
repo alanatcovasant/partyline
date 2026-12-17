@@ -41,7 +41,8 @@ async def test_quota_snapshot_round_trips_and_summarizes(client):
     listed = (await client.get("/api/agents")).json()
     row = next(a for a in listed if a["agent_id"] == "quota_a")
     assert row["quota"]["schema"] == "partyline.quota.v1"
-    assert row["quota_summary"] == "claude/primary 87% available"
+    # summary shows the binding window — min remaining across the seat's windows
+    assert row["quota_summary"] == "claude/primary 62% available"
     assert row["quota_stale"] is False
 
 
