@@ -70,8 +70,8 @@ async def test_stale_evidence_is_flagged_not_trusted(client):
 
 
 @pytest.mark.anyio
-async def test_summary_leads_with_the_agent_own_provider_seat(client):
-    """A devin-pl agent's roster line headlines its devin seat, not an arbitrary first-3."""
+async def test_summary_shows_only_the_agent_own_provider_seat(client):
+    """A devin-pl agent burns its devin seat — the roster shows just it (+N more)."""
     await client.post("/api/agents", json={
         "agent_id": "quota_mine", "owner": "alan", "repo": "partyline", "harness": "devin"})
     seats = [
@@ -80,22 +80,34 @@ async def test_summary_leads_with_the_agent_own_provider_seat(client):
          "windows": [{"label": "PT5H", "unit": "percent", "remaining": 42.0,
                       "state": "constrained", "reset_at": None}]},
         {**SEAT, "provider": "antigravity"},
-        {**SEAT, "provider": "kimi"},  # outside the 3-seat window — devin still leads
+        {**SEAT, "provider": "kimi"},
     ]
     await client.patch("/api/agents/quota_mine/quota", json={"quota": _snap(seats=seats)})
     row = next(a for a in (await client.get("/api/agents")).json() if a["agent_id"] == "quota_mine")
-    assert row["quota_summary"].startswith("devin/primary 42% available")
+    assert row["quota_summary"] == "devin/primary 42% available; +3 more"
 
 
 @pytest.mark.anyio
 async def test_launcher_alias_maps_to_provider(client):
-    """`agy-pl` agents headline the antigravity seat, not their literal harness name."""
+    """`agy-pl` agents show the antigravity seat, not their literal harness name."""
     await client.post("/api/agents", json={
         "agent_id": "quota_agy", "owner": "alan", "repo": "partyline", "harness": "agy"})
     seats = [{**SEAT, "provider": "claude"}, {**SEAT, "provider": "antigravity"}]
     await client.patch("/api/agents/quota_agy/quota", json={"quota": _snap(seats=seats)})
     row = next(a for a in (await client.get("/api/agents")).json() if a["agent_id"] == "quota_agy")
     assert row["quota_summary"].startswith("antigravity/")
+    assert "claude" not in row["quota_summary"]
+
+
+@pytest.mark.anyio
+async def test_unmatched_harness_falls_back_to_first_three(client):
+    """Harness-less or unmapped agents still get a top-3 readout, never an empty one."""
+    await client.post("/api/agents", json={
+        "agent_id": "quota_nomap", "owner": "alan", "repo": "partyline"})
+    seats = [{**SEAT, "provider": p} for p in ("claude", "kimi", "codex", "grok")]
+    await client.patch("/api/agents/quota_nomap/quota", json={"quota": _snap(seats=seats)})
+    row = next(a for a in (await client.get("/api/agents")).json() if a["agent_id"] == "quota_nomap")
+    assert row["quota_summary"].count(";") == 2  # exactly three seats, no "+more"
 
 
 @pytest.mark.anyio
