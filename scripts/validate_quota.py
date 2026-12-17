@@ -6,7 +6,8 @@ Positive: PATCH .../quota stores a metewright-style snapshot; the agents list
 exposes quota/quota_at and renders a server-side quota_summary; a stale seat is
 flagged quota_stale instead of trusted; a manual subscription label renders as-is;
 --clear semantics (quota=null) wipe the snapshot; the row survives a re-register;
-and `partyline register` auto-reports quota when METEWRIGHT_URL serves /v1/quotas.
+and `partyline register` auto-reports quota when METEWRIGHT_URL serves /v1/quotas;
+the summary also leads with the seat matching the agent's own harness provider.
 Negative: an empty body is 422, an unknown agent is 404, an agent that never
 reported shows quota_summary=null rather than a fabricated reading, an
 unauthenticated call is refused, a dead metewright endpoint degrades silently
@@ -123,6 +124,20 @@ s, body = call("POST", "/api/agents",
                {"agent_id": A, "owner": "validate", "repo": "quota-validate", "branch": "develop"})
 check("POS: re-register preserves the stored quota",
       s == 200 and (body.get("quota") or {}).get("seats"), f"{s} {body}")
+
+# -- POS: summary leads with the agent's own harness provider ---------------------
+call("POST", "/api/agents",
+     {"agent_id": f"{B}_harness", "owner": "validate", "repo": "quota-validate", "harness": "devin"})
+own = {**SEAT, "provider": "devin",
+       "windows": [{"label": "PT5H", "unit": "percent", "remaining": 42.0,
+                    "state": "constrained", "reset_at": None}]}
+call("PATCH", f"/api/agents/{B}_harness/quota",
+     {"quota": snap([{**SEAT, "provider": "claude"}, own, {**SEAT, "provider": "kimi"},
+                     {**SEAT, "provider": "grok"}])})
+row = agent_row(f"{B}_harness")
+check("POS: summary leads with the seat matching the agent's harness",
+      row and str(row.get("quota_summary") or "").startswith("devin/primary 42%"),
+      f"{row and row.get('quota_summary')}")
 
 # -- NEG --------------------------------------------------------------------------------
 s, _ = call("PATCH", f"/api/agents/{A}/quota", {})

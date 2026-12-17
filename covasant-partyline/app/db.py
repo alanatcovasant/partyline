@@ -1241,14 +1241,28 @@ def _heartbeat(conn, agent_id: str) -> None:
 
 QUOTA_STALE_SECONDS = int(os.getenv("PARTYLINE_QUOTA_STALE_SECONDS", str(4 * 3600)))
 
+# Launcher name -> metewright provider (identical where unlisted: claude, cline,
+# codex, copilot, cursor, devin, grok, kimi, opencode, ...). The roster leads the
+# quota summary with the seat the launched agent actually burns, not an arbitrary
+# first-three.
+_HARNESS_PROVIDER = {
+    "agy": "antigravity",
+    "cmdc": "command-code",
+    "pplx": "perplexity",
+    "muse": "muse-code",
+}
+
 
 def _summarize_quota(row: dict) -> dict:
     """One-line quota readout for rosters (#101). Never fabricates: a snapshot older than
-    QUOTA_STALE_SECONDS or one whose seats report unfresh evidence is marked `(stale)`."""
+    QUOTA_STALE_SECONDS or one whose seats report unfresh evidence is marked `(stale)`.
+    The seat matching the agent's own harness provider is shown first."""
     q = row.get("quota")
     if not q:
         return {"quota_summary": None, "quota_stale": None}
     seats = q.get("seats") or []
+    want = _HARNESS_PROVIDER.get(row.get("harness"), row.get("harness"))
+    seats = sorted(seats, key=lambda s: s.get("provider") != want)
     parts = []
     for s in seats[:3]:
         label = "/".join(p for p in (s.get("provider"), s.get("seat")) if p) or "seat"

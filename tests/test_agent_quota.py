@@ -70,6 +70,35 @@ async def test_stale_evidence_is_flagged_not_trusted(client):
 
 
 @pytest.mark.anyio
+async def test_summary_leads_with_the_agent_own_provider_seat(client):
+    """A devin-pl agent's roster line headlines its devin seat, not an arbitrary first-3."""
+    await client.post("/api/agents", json={
+        "agent_id": "quota_mine", "owner": "alan", "repo": "partyline", "harness": "devin"})
+    seats = [
+        {**SEAT, "provider": "claude"},
+        {**SEAT, "provider": "devin",
+         "windows": [{"label": "PT5H", "unit": "percent", "remaining": 42.0,
+                      "state": "constrained", "reset_at": None}]},
+        {**SEAT, "provider": "antigravity"},
+        {**SEAT, "provider": "kimi"},  # outside the 3-seat window — devin still leads
+    ]
+    await client.patch("/api/agents/quota_mine/quota", json={"quota": _snap(seats=seats)})
+    row = next(a for a in (await client.get("/api/agents")).json() if a["agent_id"] == "quota_mine")
+    assert row["quota_summary"].startswith("devin/primary 42% available")
+
+
+@pytest.mark.anyio
+async def test_launcher_alias_maps_to_provider(client):
+    """`agy-pl` agents headline the antigravity seat, not their literal harness name."""
+    await client.post("/api/agents", json={
+        "agent_id": "quota_agy", "owner": "alan", "repo": "partyline", "harness": "agy"})
+    seats = [{**SEAT, "provider": "claude"}, {**SEAT, "provider": "antigravity"}]
+    await client.patch("/api/agents/quota_agy/quota", json={"quota": _snap(seats=seats)})
+    row = next(a for a in (await client.get("/api/agents")).json() if a["agent_id"] == "quota_agy")
+    assert row["quota_summary"].startswith("antigravity/")
+
+
+@pytest.mark.anyio
 async def test_no_quota_renders_null_not_fabricated(client):
     await client.post("/api/agents", json={"agent_id": "quota_none", "owner": "alan", "repo": "partyline"})
     row = next(a for a in (await client.get("/api/agents")).json() if a["agent_id"] == "quota_none")
