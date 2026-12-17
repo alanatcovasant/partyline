@@ -106,10 +106,55 @@ class _FakeResp:
         return self._payload
 
 
+def _capture_urlopen(seen):
+    def fake(req, timeout=None):
+        seen["url"] = req.full_url if hasattr(req, "full_url") else req
+        seen["auth"] = req.headers.get("Authorization") if hasattr(req, "headers") else None
+        return _FakeResp(b'{"seats": []}')
+    return fake
+
+
 def test_api_quotas_wraps_the_v1_response():
     with mock.patch.object(cli.urllib.request, "urlopen",
                            return_value=_FakeResp(b'{"seats": []}')):
         assert cli._metewright_api_quotas() == {"quotas": {"seats": []}}
+
+
+def test_metewright_url_resolution_order(monkeypatch):
+    monkeypatch.delenv("METEWRIGHT_URL", raising=False)
+    monkeypatch.setattr(cli, "_load_user_config", lambda: {"metewrightUrl": "http://user-host:8780/"})
+    # flag-less: clone cfg beats user cfg beats default
+    assert cli.resolve_metewright_url({"metewrightUrl": "http://clone:8780"}) == "http://clone:8780"
+    assert cli.resolve_metewright_url({}) == "http://user-host:8780"
+    monkeypatch.setattr(cli, "_load_user_config", lambda: {})
+    assert cli.resolve_metewright_url({}) == cli._METEWRIGHT_API_DEFAULT
+    monkeypatch.setenv("METEWRIGHT_URL", "http://env:8780/")
+    assert cli.resolve_metewright_url({"metewrightUrl": "http://clone:8780"}) == "http://env:8780"
+
+
+def test_metewright_token_resolution_order(monkeypatch):
+    monkeypatch.delenv("METEWRIGHT_TOKEN", raising=False)
+    monkeypatch.delenv("MW_READ_TOK", raising=False)
+    monkeypatch.setattr(cli, "_load_user_config", lambda: {"metewrightTokenEnv": "MW_READ_TOK"})
+    monkeypatch.setenv("MW_READ_TOK", "tok-from-env")
+    assert cli._metewright_token({}) == "tok-from-env"
+    assert cli._metewright_token({"metewrightToken": "tok-cfg"}) == "tok-cfg"
+    monkeypatch.setenv("METEWRIGHT_TOKEN", "tok-env")
+    assert cli._metewright_token({"metewrightToken": "tok-cfg"}) == "tok-env"
+
+
+def test_api_quotas_sends_bearer_and_uses_configured_url(monkeypatch):
+    seen = {}
+    monkeypatch.delenv("METEWRIGHT_URL", raising=False)
+    monkeypatch.delenv("METEWRIGHT_TOKEN", raising=False)
+    monkeypatch.setattr(cli, "_load_config",
+                        lambda: {"metewrightUrl": "http://100.119.119.34:8780",
+                                 "metewrightToken": "secret-tok"})
+    monkeypatch.setattr(cli, "_load_user_config", lambda: {})
+    with mock.patch.object(cli.urllib.request, "urlopen", _capture_urlopen(seen)):
+        assert cli._metewright_api_quotas() == {"quotas": {"seats": []}}
+    assert seen["url"] == "http://100.119.119.34:8780/v1/quotas"
+    assert seen["auth"] == "Bearer secret-tok"
 
 
 def test_api_quotas_none_on_connection_error():
