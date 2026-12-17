@@ -470,6 +470,16 @@ def install_pplx_hooks() -> bool:
     return False
 
 
+def install_qoder_hooks() -> bool:
+    """Qoder hook contract is not yet verified.
+
+    The launcher still registers the agent and execs the CLI so Partyline identity,
+    claims, and manual `partyline` commands work. Add hook wiring here once Qoder's
+    session-start/turn/stop hook surface is confirmed.
+    """
+    return False
+
+
 def install_pwm_hooks() -> bool:
     """`pwm` has no hook surface to install into.
 
@@ -529,6 +539,7 @@ HARNESSES = {
     "pplx": (("pplx",), install_pplx_hooks),
     "pwm": (("pwm",), install_pwm_hooks),
     "copilot": (("copilot",), install_copilot_hooks),
+    "qoder": (("qoder", "qodercli"), install_qoder_hooks),
 }
 
 
@@ -600,6 +611,10 @@ def launch_pwm(argv: list[str] | None = None) -> None:
 
 def launch_copilot(argv: list[str] | None = None) -> None:
     launch("copilot", argv)
+
+
+def launch_qoder(argv: list[str] | None = None) -> None:
+    launch("qoder", argv)
 
 
 if __name__ == "__main__":
