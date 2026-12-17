@@ -18,6 +18,7 @@ import contextvars
 import difflib
 import json
 import logging
+import os
 import re
 import threading
 import time
@@ -674,6 +675,11 @@ _MIGRATIONS = [
     # preserves via COALESCE in register_agent — mid-session updates use update_agent_runtime.
     "ALTER TABLE agents ADD COLUMN IF NOT EXISTS harness TEXT",
     "ALTER TABLE agents ADD COLUMN IF NOT EXISTS model TEXT",
+    # Latest client-pushed AI-subscription quota snapshot (metewright-derived or manual
+    # label). Per agent, not a single cached value; quota_at is the freshness clock —
+    # stale evidence must display as stale, never as current.
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS quota JSONB",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS quota_at TIMESTAMPTZ",
     # Human/seat attribution for standup: the per-clone config can carry the human's
     # canonical owner, email, display name, and legacy aliases; registration copies them
     # here so the server can resolve dashboard users and seats without reading local files.
@@ -1070,7 +1076,8 @@ def register_agent(
                                           THEN EXCLUDED.owner_aliases ELSE agents.owner_aliases END,
                      last_heartbeat = now()
                RETURNING agent_id, owner, repo, branch, display_name, harness, model,
-                         owner_email, owner_display_name, owner_aliases, registered_at, last_heartbeat""",
+                         owner_email, owner_display_name, owner_aliases, quota, quota_at,
+                         registered_at, last_heartbeat""",
             (agent_id, owner, repo, branch, display_name, harness, model,
              owner_email, owner_display_name, json.dumps(aliases)),
         ).fetchone()
@@ -1157,7 +1164,7 @@ def update_agent_runtime(
             f"""UPDATE agents SET {', '.join(sets)}
                 WHERE agent_id = %s
                 RETURNING agent_id, owner, repo, branch, display_name, harness, model,
-                          registered_at, last_heartbeat""",
+                          quota, quota_at, registered_at, last_heartbeat""",
             params,
         ).fetchone()
         if row is None:
@@ -1171,6 +1178,36 @@ def update_agent_runtime(
         row.get("harness"),
         row.get("model"),
     )
+    return row
+
+
+def update_agent_quota(agent_id: str, quota: dict | None) -> dict | None:
+    """Store the agent's latest AI-subscription quota snapshot (PATCH .../quota).
+
+    The client is the authority — partyline never probes; it stores what the agent's
+    own collector (metewright, or a manual label) reported, plus quota_at so readers can
+    tell fresh evidence from stale. `quota=None` clears the snapshot. Also refreshes
+    last_heartbeat (any call = alive). Returns the agent row, or None if missing.
+    """
+    from psycopg.types.json import Jsonb
+
+    payload = Jsonb(quota) if quota is not None else None
+    with get_pool().connection() as conn:
+        row = conn.execute(
+            """UPDATE agents SET quota = %s::jsonb,
+                        quota_at = CASE WHEN %s::jsonb IS NULL THEN NULL ELSE now() END,
+                        last_heartbeat = now()
+                WHERE agent_id = %s
+                RETURNING agent_id, owner, repo, branch, display_name, harness, model,
+                          quota, quota_at, registered_at, last_heartbeat""",
+            (payload, payload, agent_id),
+        ).fetchone()
+        if row is None:
+            conn.rollback()
+            return None
+        _extend_workdir_claims(conn, agent_id)
+        conn.commit()
+    log.info("Agent quota updated: agent_id=%s source=%s", agent_id, (quota or {}).get("source"))
     return row
 
 
@@ -1202,6 +1239,32 @@ def _heartbeat(conn, agent_id: str) -> None:
     _extend_workdir_claims(conn, agent_id)
 
 
+QUOTA_STALE_SECONDS = int(os.getenv("PARTYLINE_QUOTA_STALE_SECONDS", str(4 * 3600)))
+
+
+def _summarize_quota(row: dict) -> dict:
+    """One-line quota readout for rosters (#101). Never fabricates: a snapshot older than
+    QUOTA_STALE_SECONDS or one whose seats report unfresh evidence is marked `(stale)`."""
+    q = row.get("quota")
+    if not q:
+        return {"quota_summary": None, "quota_stale": None}
+    seats = q.get("seats") or []
+    parts = []
+    for s in seats[:3]:
+        label = "/".join(p for p in (s.get("provider"), s.get("seat")) if p) or "seat"
+        rem = next((w.get("remaining") for w in s.get("windows") or []
+                    if isinstance(w.get("remaining"), (int, float))), None)
+        state = s.get("state") or "unknown"
+        parts.append(f"{label} {rem:.0f}% {state}" if rem is not None else f"{label} {state}")
+    sub = q.get("subscription")
+    summary = "; ".join(([sub] if sub else []) + parts) or "reported"
+    age = row.get("quota_age_seconds")
+    stale = (age is not None and age > QUOTA_STALE_SECONDS) or any(s.get("fresh") is False for s in seats)
+    if stale:
+        summary += " (stale)"
+    return {"quota_summary": summary, "quota_stale": bool(stale)}
+
+
 def _classify_row(row: dict) -> dict:
     """Attach presence labels to an agent row that already carries both clock ages."""
     row.update(
@@ -1212,6 +1275,7 @@ def _classify_row(row: dict) -> dict:
             settings.presence_idle_seconds,
         )
     )
+    row.update(_summarize_quota(row))
     return row
 
 
@@ -1233,7 +1297,9 @@ def list_agents(active_within_seconds: int | None = None, include_stale: bool = 
         rows = conn.execute(
             f"""SELECT a.agent_id, a.owner, a.repo, a.branch, a.display_name,
                       a.harness, a.model, a.owner_email, a.owner_display_name, a.owner_aliases,
-                      a.registered_at, a.last_heartbeat,
+                      a.quota, a.quota_at, a.registered_at, a.last_heartbeat,
+                      EXTRACT(EPOCH FROM (now() - a.quota_at))::BIGINT
+                          AS quota_age_seconds,
                       EXTRACT(EPOCH FROM (now() - a.last_heartbeat))::BIGINT
                           AS heartbeat_age_seconds,
                       EXTRACT(EPOCH FROM (now() - c.updated_at))::BIGINT

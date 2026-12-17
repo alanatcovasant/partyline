@@ -136,9 +136,30 @@ class UpdateAgentRuntime(BaseModel):
         return _blank_to_none(v)
 
 
+class UpdateAgentQuota(BaseModel):
+    """Latest AI-subscription quota snapshot the agent is running under
+    (PATCH /api/agents/{id}/quota). `partyline.quota.v1` collected from a
+    client-side metewright (`partyline quota`), or a manual
+    {"source": "manual", "subscription": "<label>"}. Send null to clear."""
+
+    quota: dict | None = Field(
+        None,
+        description="Quota snapshot object (e.g. partyline.quota.v1); send null to clear",
+    )
+
+
 class Agent(RegisterAgent):
     registered_at: datetime | None = None
     last_heartbeat: datetime | None = None
+    # Client-pushed quota snapshot + its freshness clock (see UpdateAgentQuota /
+    # PATCH /agents/{id}/quota). Null until the client reports; stale snapshots are
+    # a display concern — readers should render quota_at, not trust quota.
+    quota: dict | None = None
+    quota_at: datetime | None = None
+    # Server-rendered one-liner for rosters ("claude/primary 87% available" or the
+    # manual subscription label), plus the stale flag — computed per row, never stored.
+    quota_summary: str | None = None
+    quota_stale: bool | None = None
     # Per-workdir claim outcome from registration: {path, acquired, claim, holder}. A
     # refused workdir is reported here, not raised — registration must never fail on a
     # claim conflict or the agent is invisible to the line.
