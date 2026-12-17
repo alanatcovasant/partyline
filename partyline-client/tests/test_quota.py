@@ -50,25 +50,106 @@ def test_quota_snapshot_tolerates_empty_and_missing_sections():
 
 
 def test_metewright_absent_returns_none():
-    with mock.patch("shutil.which", return_value=None):
+    with mock.patch.object(cli, "_metewright_api_quotas", return_value=None), \
+            mock.patch("shutil.which", return_value=None):
         assert cli._metewright_quotas() is None
+
+
+def test_metewright_api_is_the_fast_path():
+    """A serving API answers without ever spawning `metewright quotas` — the
+    launcher path must never trigger a collect cycle."""
+    with mock.patch.object(cli, "_metewright_api_quotas",
+                           return_value={"quotas": {"seats": [1]}}), \
+            mock.patch.object(cli.subprocess, "run",
+                              side_effect=AssertionError("binary must not run")):
+        assert cli._metewright_quotas() == {"quotas": {"seats": [1]}}
+
+
+def test_metewright_api_down_falls_back_to_binary():
+    proc = types.SimpleNamespace(returncode=0, stderr="", stdout='{"quotas": {"seats": []}}')
+    with mock.patch.object(cli, "_metewright_api_quotas", return_value=None), \
+            mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
+            mock.patch.object(cli.subprocess, "run", return_value=proc):
+        assert cli._metewright_quotas() == {"quotas": {"seats": []}}
 
 
 def test_metewright_partial_probe_failure_still_pushes():
     """rc!=0 with valid JSON = some probes errored; their seats carry state=unknown
     and must ship — refusing would hide real evidence."""
     proc = types.SimpleNamespace(returncode=2, stderr="codex auth_expired", stdout='{"quotas": {"seats": []}}')
-    with mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
+    with mock.patch.object(cli, "_metewright_api_quotas", return_value=None), \
+            mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
             mock.patch.object(cli.subprocess, "run", return_value=proc):
         assert cli._metewright_quotas() == {"quotas": {"seats": []}}
 
 
 def test_metewright_unparseable_output_exits_loudly():
     proc = types.SimpleNamespace(returncode=1, stderr="boom", stdout="not json")
-    with mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
+    with mock.patch.object(cli, "_metewright_api_quotas", return_value=None), \
+            mock.patch("shutil.which", return_value="/usr/bin/metewright"), \
             mock.patch.object(cli.subprocess, "run", return_value=proc), \
             pytest.raises(SystemExit, match="boom"):
         cli._metewright_quotas()
+
+
+class _FakeResp:
+    def __init__(self, payload: bytes):
+        self._payload = payload
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *a):
+        return None
+
+    def read(self):
+        return self._payload
+
+
+def test_api_quotas_wraps_the_v1_response():
+    with mock.patch.object(cli.urllib.request, "urlopen",
+                           return_value=_FakeResp(b'{"seats": []}')):
+        assert cli._metewright_api_quotas() == {"quotas": {"seats": []}}
+
+
+def test_api_quotas_none_on_connection_error():
+    with mock.patch.object(cli.urllib.request, "urlopen", side_effect=OSError("refused")):
+        assert cli._metewright_api_quotas() is None
+
+
+def test_push_quota_fast_uses_api_only():
+    sent = {}
+    with mock.patch.dict("os.environ", {}, clear=False), \
+            mock.patch.object(cli, "_metewright_api_quotas",
+                              return_value={"quotas": {"seats": []}}), \
+            mock.patch.object(cli, "_metewright_quotas",
+                              side_effect=AssertionError("slow path must not run")), \
+            mock.patch.object(cli, "_request",
+                              lambda m, u, p, b: sent.update(path=p, body=b) or {}):
+        assert cli.push_quota("me", "http://x") is True
+    assert sent["path"] == "/api/agents/me/quota"
+    assert sent["body"]["quota"]["schema"] == "partyline.quota.v1"
+
+
+def test_push_quota_degrades_silently_without_metewright():
+    with mock.patch.object(cli, "_metewright_api_quotas", return_value=None), \
+            mock.patch.object(cli, "_request",
+                              side_effect=AssertionError("must not push")):
+        assert cli.push_quota("me", "http://x") is False
+
+
+def test_push_quota_survives_push_failure():
+    with mock.patch.object(cli, "_metewright_api_quotas",
+                           return_value={"quotas": {"seats": []}}), \
+            mock.patch.object(cli, "_request", side_effect=SystemExit("401")):
+        assert cli.push_quota("me", "http://x") is False
+
+
+def test_push_quota_env_opt_out():
+    with mock.patch.dict("os.environ", {"PARTYLINE_NO_QUOTA": "1"}), \
+            mock.patch.object(cli, "_metewright_api_quotas",
+                              side_effect=AssertionError("opt-out must skip collect")):
+        assert cli.push_quota("me", "http://x") is False
 
 
 def test_cmd_quota_without_metewright_refuses_with_hint():

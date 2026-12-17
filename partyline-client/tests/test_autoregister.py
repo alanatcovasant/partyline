@@ -8,6 +8,8 @@ def posts(monkeypatch, tmp_path):
     sent = []
     monkeypatch.setattr(ar.cli, "_request", lambda method, url, path, body=None: sent.append((method, url, path, body)))
     monkeypatch.setattr(ar.cli, "_mint_token", lambda p: None)
+    # Hosts without metewright are the common case — the quota push skips silently.
+    monkeypatch.setattr(ar.cli, "_metewright_api_quotas", lambda: None)
     monkeypatch.setattr(ar.cli, "_load_user_config", lambda: {"owner": "alan"})
     monkeypatch.setattr(ar, "_git", lambda *a: str(tmp_path) if a[0] == "rev-parse" and "--show-toplevel" in a else "develop")
     monkeypatch.delenv("PARTYLINE_AGENT_ID", raising=False)
@@ -49,6 +51,25 @@ def test_an_unreachable_line_does_not_stop_the_launch(monkeypatch, posts):
 
     monkeypatch.setattr(ar.cli, "_request", boom)
     assert ar.register_self("codex") is None
+
+
+def test_registration_pushes_quota_when_the_local_api_serves(monkeypatch, posts, tmp_path):
+    """The *-pl launchers auto-report seat quota at session start (#101)."""
+    monkeypatch.setattr(ar.cli, "_load_config", lambda: {"agentId": "alan_repo_1", "url": "http://localhost:8000"})
+    monkeypatch.setattr(ar.cli, "_metewright_api_quotas",
+                        lambda: {"quotas": {"seats": [{"seat": "claude/default/primary",
+                                                     "state": "available", "freshness": "fresh",
+                                                     "window": "PT5H/5h",
+                                                     "quota": "87.0/100.0 percent (13% used)"}]}})
+    assert ar.register_self("devin") == "alan_repo_1"
+    assert posts[1][2] == "/api/agents/alan_repo_1/quota"
+    assert posts[1][3]["quota"]["seats"][0]["provider"] == "claude"
+
+
+def test_quota_push_failure_never_stops_the_launch(monkeypatch, posts, tmp_path):
+    monkeypatch.setattr(ar.cli, "_load_config", lambda: {"agentId": "alan_repo_1", "url": "http://localhost:8000"})
+    monkeypatch.setattr(ar.cli, "push_quota", lambda *a, **k: (_ for _ in ()).throw(RuntimeError("boom")))
+    assert ar.register_self("codex") == "alan_repo_1"
 
 
 def test_registration_carries_configured_human_identity(monkeypatch, posts, tmp_path):

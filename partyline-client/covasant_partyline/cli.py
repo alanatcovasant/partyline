@@ -20,6 +20,8 @@ Commands:
   release    release a claim you hold
   agents     list active agents (with their last status)
   claims     list active resource claims
+  quota      report this client's AI-subscription quota (via local metewright,
+             or --subscription "<label>" manually); --clear wipes it
   search     field-filtered search over live + archived history
   conversation  read a full thread by conversation_id
   watch      stream live messages; --exit-on-mention makes it a wake-up trigger
@@ -141,6 +143,9 @@ def cmd_register(a: argparse.Namespace) -> None:
             },
         )
     )
+    # Best-effort: refresh this host's AI-subscription quota snapshot alongside the
+    # heartbeat. Silent when metewright isn't serving — register never fails on it.
+    push_quota(a.agent_id, a.url, fast=True)
 
 
 def cmd_set_runtime(a: argparse.Namespace) -> None:
@@ -165,9 +170,30 @@ def cmd_set_runtime(a: argparse.Namespace) -> None:
     )
 
 
+# Local metewright HTTP API — the collector's evidence is served from loopback
+# (`metewright-serve`); METEWRIGHT_URL overrides the default bind.
+_METEWRIGHT_API = os.getenv("METEWRIGHT_URL", "http://127.0.0.1:8780").rstrip("/")
+
+
+def _metewright_api_quotas() -> dict | None:
+    """GET {METEWRIGHT_URL}/v1/quotas — millisecond read of the collector's current
+    evidence. None when the service isn't up. The response is the inner `quotas`
+    object; wrap it so `_quota_snapshot` sees the same shape as `quotas --json`."""
+    try:
+        with urllib.request.urlopen(f"{_METEWRIGHT_API}/v1/quotas", timeout=3) as r:
+            data = json.loads(r.read() or "null")
+    except (OSError, ValueError):
+        return None
+    return {"quotas": data} if isinstance(data, dict) else None
+
+
 def _metewright_quotas() -> dict | None:
-    """Run `metewright quotas --json` on this host; None when metewright isn't installed.
+    """Local quota evidence: the serving API first (cached, fast), then the binary
+    (`quotas --json` triggers a collect cycle — seconds). None when neither exists.
     Probes need local provider credentials, so quota can only be collected client-side."""
+    api = _metewright_api_quotas()
+    if api is not None:
+        return api
     import shutil
 
     mw = shutil.which("metewright")
@@ -225,6 +251,26 @@ def _quota_snapshot(raw: dict) -> dict:
             "seats": seats}
 
 
+def push_quota(agent_id: str, url: str, *, fast: bool = True) -> bool:
+    """Collect + push this host's quota snapshot onto the agent row. Best-effort —
+    returns False on any collection or push failure. `fast` (the launchers' path)
+    only reads the metewright HTTP API: `quotas --json` triggers a collect cycle
+    that can take a minute, far too slow to sit in a launcher or init. A host
+    without metewright simply reports nothing — the roster keeps its last snapshot.
+    PARTYLINE_NO_QUOTA=1 opts the host out."""
+    if os.getenv("PARTYLINE_NO_QUOTA"):
+        return False
+    try:
+        raw = _metewright_api_quotas() if fast else _metewright_quotas()
+        if raw is None:
+            return False
+        _request("PATCH", url, f"/api/agents/{urllib.parse.quote(agent_id)}/quota",
+                 {"quota": _quota_snapshot(raw)})
+    except (Exception, SystemExit):
+        return False  # auto-report must never fail a register/init/launch
+    return True
+
+
 def cmd_quota(a: argparse.Namespace) -> None:
     if a.clear:
         body = {"quota": None}
@@ -239,7 +285,8 @@ def cmd_quota(a: argparse.Namespace) -> None:
         raw = _metewright_quotas()
         if raw is None:
             raise SystemExit(
-                'quota: metewright not found on PATH (probes must run client-side) — '
+                f"quota: no local metewright ({_METEWRIGHT_API} unreachable and `metewright` "
+                'not on PATH; probes must run client-side) — '
                 'pass --subscription "<label>" to report manually')
         body = {"quota": _quota_snapshot(raw)}
     _print(
