@@ -174,34 +174,55 @@ def _metewright_quotas() -> dict | None:
     if not mw:
         return None
     out = subprocess.run([mw, "quotas", "--json"], capture_output=True, text=True, timeout=120)
-    if out.returncode != 0:
-        raise SystemExit(f"quota: metewright quotas failed: {out.stderr.strip()[:300] or out.stdout[:300]}")
-    return json.loads(out.stdout)
+    try:
+        return json.loads(out.stdout)
+    except json.JSONDecodeError:
+        # metewright exits non-zero when ANY probe failed but still emits the JSON —
+        # partial evidence is real evidence (failed seats carry state=unknown). Only
+        # unparseable stdout is a hard failure.
+        raise SystemExit(
+            f"quota: metewright quotas failed (rc={out.returncode}): "
+            f"{out.stderr.strip()[:300] or out.stdout[:300]}"
+        ) from None
 
 
 def _quota_snapshot(raw: dict) -> dict:
     """Normalize `metewright quotas --json` (metewright.quotas.v1) into the slim
-    partyline.quota.v1 snapshot stored on the agent row — seats + windows only."""
+    partyline.quota.v1 snapshot stored on the agent row. Metewright emits one flat
+    row per (seat, window) — `seat: "provider/account/seat"`, `quota: "rem/limit
+    unit (used% used)"`, `freshness: fresh|stale` — so rows are regrouped per seat.
+    States stay verbatim: a stale/unknown seat must surface as such, never upgrade."""
+    import re
     from datetime import datetime, timezone
 
-    seats = []
-    for seat in (raw.get("quotas") or {}).get("seats") or []:
-        ident = seat.get("identity") or {}
-        seats.append({
-            "provider": ident.get("provider"),
-            "account": ident.get("account"),
-            "seat": ident.get("seat"),
-            "state": seat.get("state"),
-            "fresh": (seat.get("freshness") or {}).get("fresh"),
-            "windows": [
-                {"label": w.get("window_label"), "unit": w.get("unit"),
-                 "remaining": w.get("remaining"), "state": w.get("state"),
-                 "reset_at": w.get("reset_at")}
-                for w in seat.get("windows") or []
-            ],
+    grouped: dict[str, dict] = {}
+    for row in (raw.get("quotas") or {}).get("seats") or []:
+        key = row.get("seat") or ""
+        parts = key.split("/")
+        entry = grouped.setdefault(key, {
+            "provider": parts[0] if parts else None,
+            "account": parts[1] if len(parts) > 1 else None,
+            "seat": parts[2] if len(parts) > 2 else (key or None),
+            "_states": set(), "_fresh": True, "windows": [],
         })
+        entry["_states"].add(row.get("state") or "unknown")
+        if row.get("freshness") != "fresh":
+            entry["_fresh"] = False
+        m = re.match(r"^\s*([\d.]+)\s*/\s*([\d.]+)\s+(\S+)", row.get("quota") or "")
+        entry["windows"].append({
+            "label": row.get("window"), "unit": m.group(3) if m else None,
+            "remaining": float(m.group(1)) if m else None,
+            "state": row.get("state"), "reset_at": row.get("reset_at"),
+        })
+    seats = []
+    for e in grouped.values():
+        states = sorted(e.pop("_states"))
+        e["state"] = states[0] if len(states) == 1 else "/".join(states)
+        e["fresh"] = e.pop("_fresh")
+        seats.append(e)
     return {"schema": "partyline.quota.v1", "source": "metewright",
-            "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seats": seats}
+            "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+            "seats": seats}
 
 
 def cmd_quota(a: argparse.Namespace) -> None:

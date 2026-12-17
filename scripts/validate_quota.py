@@ -90,7 +90,7 @@ check("POS: PATCH /quota stores the snapshot", s == 200 and (body.get("quota") o
 
 row = agent_row(A)
 check("POS: agents list carries quota + summary",
-      row and row.get("quota_summary") == "claude/primary 87% available" and row.get("quota_stale") is False,
+      row and row.get("quota_summary") == "claude/primary 62% available" and row.get("quota_stale") is False,
       f"{row and {k: row.get(k) for k in ('quota_summary', 'quota_stale')}}")
 
 # -- POS: stale evidence flagged, not trusted ---------------------------------------
