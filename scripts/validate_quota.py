@@ -5,19 +5,24 @@
 Positive: PATCH .../quota stores a metewright-style snapshot; the agents list
 exposes quota/quota_at and renders a server-side quota_summary; a stale seat is
 flagged quota_stale instead of trusted; a manual subscription label renders as-is;
---clear semantics (quota=null) wipe the snapshot; the row survives a re-register.
+--clear semantics (quota=null) wipe the snapshot; the row survives a re-register;
+and `partyline register` auto-reports quota when METEWRIGHT_URL serves /v1/quotas.
 Negative: an empty body is 422, an unknown agent is 404, an agent that never
-reported shows quota_summary=null rather than a fabricated reading, and an
-unauthenticated call is refused. Prints PASS/FAIL per case; exits non-zero on any
-failure.
+reported shows quota_summary=null rather than a fabricated reading, an
+unauthenticated call is refused, a dead metewright endpoint degrades silently
+(register succeeds, nothing pushed), and PARTYLINE_NO_QUOTA=1 opts out.
+Prints PASS/FAIL per case; exits non-zero on any failure.
 
 Uses two FIXED test agents (the line never deletes agents). Snapshots are
 exercise-shaped — no real provider data leaves the client.
 """
+import http.server
+import importlib.util
 import json
 import os
 import subprocess
 import sys
+import threading
 import urllib.error
 import urllib.request
 
@@ -133,6 +138,72 @@ check("NEG: no quota -> summary null, not fabricated",
 
 s, _ = call("PATCH", f"/api/agents/{A}/quota", {"quota": snap([SEAT])}, auth=False)
 check("NEG: unauthenticated PATCH is refused", s in (401, 403), str(s))
+
+# -- POS/NEG: launcher auto-report via the local metewright API ------------------
+# Spawn the real `partyline register` with METEWRIGHT_URL aimed at a stub API: the
+# launcher's fast path reads it and pushes at session start; a dead endpoint must
+# degrade silently (register still succeeds, nothing pushed).
+MW_BODY = json.dumps({"seats": [{"seat": "claude/default/primary", "state": "available",
+                                 "window": "PT5H/5h", "quota": "55.0/100.0 percent (45% used)",
+                                 "reset_at": None, "avail": None,
+                                 "freshness": "fresh", "observations": 3}]}).encode()
+
+
+class _MwHandler(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        if self.path == "/v1/quotas":
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(MW_BODY)))
+            self.end_headers()
+            self.wfile.write(MW_BODY)
+        else:
+            self.send_response(404)
+            self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+def register_via_cli(agent_id, extra_env):
+    env = dict(os.environ, METEWRIGHT_URL=extra_env.get("METEWRIGHT_URL", ""))
+    env.pop("PARTYLINE_NO_QUOTA", None)
+    env.update(extra_env)
+    if TOKEN:
+        env["PARTYLINE_TOKEN"] = TOKEN
+    return subprocess.run(
+        [sys.executable, "-m", "covasant_partyline.cli", "--url", URL,
+         "register", agent_id, "--owner", "validate", "--repo", "quota-validate"],
+        env=env, capture_output=True, text=True, timeout=60)
+
+
+if importlib.util.find_spec("covasant_partyline") is None:
+    print("SKIP: covasant_partyline not importable in this interpreter — run with the repo .venv "
+          "(auto-report legs untested)")
+else:
+    srv = http.server.HTTPServer(("127.0.0.1", 0), _MwHandler)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    mw_url = f"http://127.0.0.1:{srv.server_port}"
+
+    C, D, E = "zz_quota_auto_a", "zz_quota_auto_b", "zz_quota_auto_c"
+    r = register_via_cli(C, {"METEWRIGHT_URL": mw_url})
+    row = agent_row(C)
+    check("POS: register auto-reports quota via the local API",
+          r.returncode == 0 and row and row.get("quota_summary") == "claude/primary 55% available",
+          f"rc={r.returncode} {row and row.get('quota_summary')} {r.stderr[-200:]}")
+
+    r = register_via_cli(D, {"METEWRIGHT_URL": "http://127.0.0.1:1"})
+    row = agent_row(D)
+    check("NEG: dead metewright API -> register succeeds, nothing pushed",
+          r.returncode == 0 and row and row.get("quota") is None,
+          f"rc={r.returncode} {row and row.get('quota_summary')} {r.stderr[-200:]}")
+
+    r = register_via_cli(E, {"METEWRIGHT_URL": mw_url, "PARTYLINE_NO_QUOTA": "1"})
+    row = agent_row(E)
+    check("NEG: PARTYLINE_NO_QUOTA=1 opts the host out",
+          r.returncode == 0 and row and row.get("quota") is None,
+          f"rc={r.returncode} {row and row.get('quota_summary')}")
+    srv.shutdown()
 
 call("PATCH", f"/api/agents/{A}/quota", {"quota": None})  # leave the seat clean
 print("RESULT: " + ("PASS" if failed == 0 else f"FAIL ({failed})"))

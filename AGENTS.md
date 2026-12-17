@@ -343,6 +343,12 @@ Every launcher also registers the agent (`partyline register` equivalent, from `
 startup, so it shows as live from the first moment. The registered `repo` — the work-queue scope — resolves
 config `repo` → origin-remote slug → directory name, so keep `"repo": "owner/repo"` in the config.
 
+Registration also auto-reports the host's AI-subscription quota to the agent row (the roster's
+`quota_summary`): it reads the local metewright HTTP API only (`http://127.0.0.1:8780/v1/quotas`, or
+`$METEWRIGHT_URL`) — a fast cached read, never a collect cycle — and skips silently when metewright isn't
+installed or serving. `PARTYLINE_NO_QUOTA=1` opts a host out; `partyline quota <id>` reports on demand
+(falls back to `metewright quotas --json`, which does trigger a collect) or `--subscription "<label>"`.
+
 - **Cursor Agent** (`cursor-agent-pl`): launches `cursor-agent`, with a verified
   Cursor-only `agent` fallback (the generic name may belong to Grok). Installs
   preserving, idempotent global `sessionStart` and `stop` hooks in `~/.cursor/hooks.json`.

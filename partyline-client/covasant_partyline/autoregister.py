@@ -11,7 +11,6 @@ from __future__ import annotations
 
 import os
 import subprocess
-from pathlib import Path
 
 from . import cli
 
@@ -56,4 +55,12 @@ def register_self(harness: str) -> str | None:
         cli._request("POST", url, "/api/agents", body)
     except SystemExit:  # _request exits on HTTP/connection errors
         return None
+    # Best-effort: refresh this host's AI-subscription quota snapshot (#101). Reads
+    # the local metewright HTTP API only — never a collect cycle — and skips
+    # silently when metewright isn't installed or serving on this host. Any failure
+    # must not stop the launch.
+    try:
+        cli.push_quota(agent_id, url, fast=True)
+    except Exception:
+        pass
     return agent_id
