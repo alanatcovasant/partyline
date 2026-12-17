@@ -1256,21 +1256,27 @@ _HARNESS_PROVIDER = {
 def _summarize_quota(row: dict) -> dict:
     """One-line quota readout for rosters (#101). Never fabricates: a snapshot older than
     QUOTA_STALE_SECONDS or one whose seats report unfresh evidence is marked `(stale)`.
-    The seat matching the agent's own harness provider is shown first."""
+    The seat matching the agent's own harness provider is the one shown (+N more
+    hints at the rest); unmatched rows fall back to the first three."""
     q = row.get("quota")
     if not q:
         return {"quota_summary": None, "quota_stale": None}
     seats = q.get("seats") or []
     want = _HARNESS_PROVIDER.get(row.get("harness"), row.get("harness"))
-    seats = sorted(seats, key=lambda s: s.get("provider") != want)
+    own = [s for s in seats if s.get("provider") == want]
+    # A launched agent burns its own provider's seat — show just that (the full
+    # seat set stays in quota). Unmatched/harness-less rows get the first three.
+    shown, extra = (own, len(seats) - len(own)) if own else (seats[:3], 0)
     parts = []
-    for s in seats[:3]:
+    for s in shown:
         label = "/".join(p for p in (s.get("provider"), s.get("seat")) if p) or "seat"
         rems = [w["remaining"] for w in s.get("windows") or []
                 if isinstance(w.get("remaining"), (int, float))]
         rem = min(rems) if rems else None  # binding window = lowest remaining
         state = s.get("state") or "unknown"
         parts.append(f"{label} {rem:.0f}% {state}" if rem is not None else f"{label} {state}")
+    if extra:
+        parts.append(f"+{extra} more")
     sub = q.get("subscription")
     summary = "; ".join(([sub] if sub else []) + parts) or "reported"
     age = row.get("quota_age_seconds")
