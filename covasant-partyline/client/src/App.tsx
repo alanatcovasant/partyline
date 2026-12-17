@@ -46,6 +46,10 @@ type Agent = {
   status?: string | null;
   reading?: boolean;
   read_age_seconds?: number | null;
+  /** Client-pushed AI-subscription quota: server-rendered one-liner + freshness. */
+  quota_summary?: string | null;
+  quota_stale?: boolean | null;
+  quota_at?: string | null;
 };
 
 type Seat = {
@@ -1753,6 +1757,16 @@ export function App() {
                           {(a.harness || a.model) && (
                             <div className="muted" title="harness / model">
                               {[a.harness, a.model].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                          {a.quota_summary && (
+                            <div
+                              className="muted"
+                              title={a.quota_at
+                                ? `AI-subscription quota — reported ${new Date(a.quota_at).toLocaleString()}`
+                                : "AI-subscription quota (reported)"}
+                            >
+                              ⛁ {a.quota_summary}
                             </div>
                           )}
                           {agentWatches.length > 0 && (

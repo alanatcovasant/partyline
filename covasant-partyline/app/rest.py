@@ -36,6 +36,7 @@ from .models import (
     RegisterAgent,
     ReleaseRequest,
     SeatUpsert,
+    UpdateAgentQuota,
     UpdateAgentRuntime,
 )
 from .targets import infer_resource_type
@@ -490,6 +491,24 @@ async def update_agent_runtime(agent_id: str, body: UpdateAgentRuntime) -> dict:
         agent_id,
         sorted(updates),
     )
+    return row
+
+
+@router.patch("/agents/{agent_id}/quota", response_model=Agent)
+async def update_agent_quota(agent_id: str, body: UpdateAgentQuota) -> dict:
+    """Store the agent's latest AI-subscription quota snapshot (#101).
+
+    The client (typically `partyline quota` wrapping metewright) is the authority —
+    the server never probes. `quota_at` stamps the push so readers can show stale
+    evidence as stale. Empty body → 422. Unknown agent_id → 404.
+    """
+    updates = body.model_dump(exclude_unset=True)
+    if "quota" not in updates:
+        raise HTTPException(status_code=422, detail="Provide quota (or null to clear)")
+    row = await run_in_threadpool(db.update_agent_quota, agent_id, updates["quota"])
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Unknown agent_id: {agent_id}")
+    log.info("update_agent_quota ok agent_id=%s", agent_id)
     return row
 
 

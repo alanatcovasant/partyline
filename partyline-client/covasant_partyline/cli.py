@@ -165,6 +165,72 @@ def cmd_set_runtime(a: argparse.Namespace) -> None:
     )
 
 
+def _metewright_quotas() -> dict | None:
+    """Run `metewright quotas --json` on this host; None when metewright isn't installed.
+    Probes need local provider credentials, so quota can only be collected client-side."""
+    import shutil
+
+    mw = shutil.which("metewright")
+    if not mw:
+        return None
+    out = subprocess.run([mw, "quotas", "--json"], capture_output=True, text=True, timeout=120)
+    if out.returncode != 0:
+        raise SystemExit(f"quota: metewright quotas failed: {out.stderr.strip()[:300] or out.stdout[:300]}")
+    return json.loads(out.stdout)
+
+
+def _quota_snapshot(raw: dict) -> dict:
+    """Normalize `metewright quotas --json` (metewright.quotas.v1) into the slim
+    partyline.quota.v1 snapshot stored on the agent row — seats + windows only."""
+    from datetime import datetime, timezone
+
+    seats = []
+    for seat in (raw.get("quotas") or {}).get("seats") or []:
+        ident = seat.get("identity") or {}
+        seats.append({
+            "provider": ident.get("provider"),
+            "account": ident.get("account"),
+            "seat": ident.get("seat"),
+            "state": seat.get("state"),
+            "fresh": (seat.get("freshness") or {}).get("fresh"),
+            "windows": [
+                {"label": w.get("window_label"), "unit": w.get("unit"),
+                 "remaining": w.get("remaining"), "state": w.get("state"),
+                 "reset_at": w.get("reset_at")}
+                for w in seat.get("windows") or []
+            ],
+        })
+    return {"schema": "partyline.quota.v1", "source": "metewright",
+            "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"), "seats": seats}
+
+
+def cmd_quota(a: argparse.Namespace) -> None:
+    if a.clear:
+        body = {"quota": None}
+    elif a.subscription:
+        from datetime import datetime, timezone
+
+        body = {"quota": {"schema": "partyline.quota.v1", "source": "manual",
+                          "subscription": a.subscription,
+                          "observed_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+                          "seats": []}}
+    else:
+        raw = _metewright_quotas()
+        if raw is None:
+            raise SystemExit(
+                'quota: metewright not found on PATH (probes must run client-side) — '
+                'pass --subscription "<label>" to report manually')
+        body = {"quota": _quota_snapshot(raw)}
+    _print(
+        _request(
+            "PATCH",
+            a.url,
+            f"/api/agents/{urllib.parse.quote(a.agent_id)}/quota",
+            body,
+        )
+    )
+
+
 def cmd_post(a: argparse.Namespace) -> None:
     result = _request(
         "POST",
@@ -823,6 +889,17 @@ def build_parser() -> argparse.ArgumentParser:
     sp.add_argument("--clear-harness", action="store_true", help="Clear stored harness")
     sp.add_argument("--clear-model", action="store_true", help="Clear stored model")
     sp.set_defaults(func=cmd_set_runtime)
+
+    sp = sub.add_parser(
+        "quota",
+        help="Report this client's AI-subscription quota (collects via local metewright, "
+             "or --subscription for a manual label) and store it on the agent row",
+    )
+    sp.add_argument("agent_id")
+    sp.add_argument("--subscription",
+                    help="Manual subscription label, e.g. 'Devin Pro' (no metewright needed)")
+    sp.add_argument("--clear", action="store_true", help="Clear the stored quota snapshot")
+    sp.set_defaults(func=cmd_quota)
 
     sp = sub.add_parser("post", help="Post a message")
     sp.add_argument("agent_id")
