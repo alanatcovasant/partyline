@@ -81,20 +81,26 @@ def main() -> None:
         # Reconcile, don't just create-if-missing: endpoints provisioned out-of-band
         # (or by older script versions) drift from the PRD's scale-to-zero posture.
         st = ep.status
+        current_suspend = getattr(
+            getattr(st, "suspend_timeout_duration", None), "seconds", None
+        )
         cu_drift = (
             getattr(st, "autoscaling_limit_min_cu", None) != MIN_CU
             or getattr(st, "autoscaling_limit_max_cu", None) != MAX_CU
         )
-        if cu_drift:
+        suspend_drift = current_suspend != SUSPEND_SECONDS
+        if cu_drift or suspend_drift:
             print(
-                f"[~] reconciling endpoint {endpoint_id} CU: "
-                f"{getattr(st, 'autoscaling_limit_min_cu', '?')}-"
-                f"{getattr(st, 'autoscaling_limit_max_cu', '?')} -> {MIN_CU}-{MAX_CU}"
+                f"[~] reconciling endpoint {endpoint_id}: "
+                f"CU {getattr(st, 'autoscaling_limit_min_cu', '?')}-"
+                f"{getattr(st, 'autoscaling_limit_max_cu', '?')} -> {MIN_CU}-{MAX_CU}, "
+                f"suspend {current_suspend}s -> {SUSPEND_SECONDS}s"
             )
             mask = pg.FieldMask()
             mask.paths = [
                 "spec.autoscaling_limit_min_cu",
                 "spec.autoscaling_limit_max_cu",
+                "spec.suspend_timeout_duration",
             ]
             w.postgres.update_endpoint(
                 name=ENDPOINT_NAME,
@@ -102,19 +108,7 @@ def main() -> None:
                 update_mask=mask,
             )
         else:
-            print(f"[ok] endpoint {endpoint_id} exists (CU limits match)")
-        current_suspend = getattr(
-            getattr(st, "suspend_timeout_duration", None), "seconds", None
-        )
-        if current_suspend != SUSPEND_SECONDS:
-            # The endpoint-level suspend timeout is not updatable via PATCH in this API
-            # version (no accepted update_mask path); only new endpoints inherit the
-            # project default set below. Flag it rather than silently ignoring.
-            print(
-                f"[!] endpoint {endpoint_id} suspend timeout is {current_suspend}s "
-                f"(want {SUSPEND_SECONDS}s) — not updatable in place; will apply on "
-                f"endpoint recreation"
-            )
+            print(f"[ok] endpoint {endpoint_id} exists (CU + suspend match)")
     except NotFound:
         print(f"[+] creating endpoint {endpoint_id}")
         w.postgres.create_endpoint(
@@ -123,8 +117,7 @@ def main() -> None:
             endpoint_id=endpoint_id,
         )
 
-    # Project-level default endpoint settings: new endpoints inherit these (the
-    # existing endpoint's suspend timeout cannot be patched — see note above).
+    # Project-level default endpoint settings: new endpoints inherit these.
     proj = w.postgres.get_project(name=project)
     des = getattr(proj.status, "default_endpoint_settings", None)
     if getattr(getattr(des, "suspend_timeout_duration", None), "seconds", None) != SUSPEND_SECONDS:
