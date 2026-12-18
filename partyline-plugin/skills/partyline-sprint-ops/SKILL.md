@@ -1,16 +1,18 @@
 ---
 name: partyline-sprint-ops
-description: Use when working a Partyline-tracked sprint — pulling work off the sprint board with `work next`, enrolling issues at sprint commit, recording lifecycle events on the sprint ledger, reading sprint progress rollups, or closing/reconciling a sprint. Covers the sprint-pull model: sprint-scoped pulls take enrolled items plus high-priority (P0/P1) work anywhere in scope, and only enrolled items count toward sprint progress.
+description: Use when working a Partyline-tracked sprint — pulling work off the sprint board with `work next`, enrolling issues at sprint commit, recording lifecycle events on the sprint ledger, reading sprint progress rollups, or closing/reconciling a sprint. Covers the layered sprint-pull model: sprint-scoped pulls drain the scoped board, then other live sprints (backlog / next sprint), then high-priority (P0/P1) work anywhere in scope; only enrolled items count toward sprint progress.
 ---
 
 # Partyline Sprint Ops
 
-How work flows through a Partyline sprint: **enrolled items are the denominator and the
-bulk of the pull set.** An issue on the sprint board (`sprint_items`) can be handed to an
-agent by `work next` and is counted by `sprint summary`/`render`. A sprint-scoped pull
-also takes high-priority work (band ≤ P1 — `PARTYLINE_QUEUE_HP_BAND`) that is mirrored and
-triaged but not enrolled; pulling it auto-enrolls it as `touched`, so the denominator
-stays honest. An unenrolled P2/P3 is invisible to both — no agent can pull it
+How work flows through a Partyline sprint: **enrolled items are the denominator, and the
+pull set drains in three layers.** An issue on the scoped sprint's board (`sprint_items`)
+is layer 1 of `work next` and is counted by `sprint summary`/`render`. When the board
+drains, layer 2 is items enrolled on any other live sprint (`status` ≠ `completed`) — a
+`planned` sprint doubles as the backlog / next-sprint queue — and layer 3 is
+high-priority work (band ≤ P1 — `PARTYLINE_QUEUE_HP_BAND`) anywhere in scope. Pulling an
+off-board item auto-enrolls it as `touched`, so the denominator stays honest. An
+unenrolled, low-priority issue is invisible to both — no agent can pull it
 sprint-scoped, and no report sees it.
 
 Requires the Partyline client (`using-partyline` skill for registration, claims, posting).
@@ -24,10 +26,11 @@ Requires the Partyline client (`using-partyline` skill for registration, claims,
    --payload '{"origin":"committed"}'`. Any event materializes the board row; the `origin`
    tag decides whether it counts as plan (`committed`), carry-over (`spillover`), or
    discovered work (`touched` — the default).
-2. **Pulling work:** `partyline work next` claims the best ready item **on the current
-   sprint's board or P0/P1 anywhere in scope**, atomically (priority band P0 first →
-   fewest points → oldest; whole clusters together). `--sprint N` scopes to a specific
-   sprint (same union); `--all` opts out of sprint scoping and pulls the best ready item
+2. **Pulling work:** `partyline work next` claims the best ready item **in the sprint
+   scope's layers — the current board, then other live sprints, then P0/P1 anywhere in
+   scope**, atomically (layers drain in order; within a layer: band P0 first → fewest
+   points → oldest; whole clusters together). `--sprint N` scopes to a specific sprint
+   (same layers); `--all` opts out of sprint scoping and pulls the best ready item
    anywhere in the queue. Re-pulling resumes your held item instead of double-claiming.
    `--github` also leaves the claim comment and label on the issue.
 3. **Working the item:** record milestones as they happen —
@@ -61,9 +64,10 @@ Requires the Partyline client (`using-partyline` skill for registration, claims,
 
 A sprint-scoped pull hands out an item only when **all** of these hold:
 
-- **Enrolled** on that sprint's board (`sprint_items` row exists — see step 1) **or
-  high-priority** — band at or below `PARTYLINE_QUEUE_HP_BAND` (default 1 → P0/P1). A
-  pulled HP item is auto-enrolled as `touched`.
+- **In a pull layer** — layer 1: enrolled on that sprint's board (`sprint_items` row
+  exists — see step 1); layer 2: enrolled on another live sprint (`status` ≠
+  `completed`); layer 3: band at or below `PARTYLINE_QUEUE_HP_BAND` (default 1 → P0/P1).
+  A pulled off-board item is auto-enrolled as `touched`.
 - **In the work-queue mirror** — someone ran `partyline queue sync --repo owner/repo`
   recently enough that the item's GitHub labels/state are mirrored.
 - **Triaged** — a priority band (`P0`–`P3` label, or `severity:S1`–`S4`) *and* an effort
@@ -106,11 +110,11 @@ Quote committed closure for plan delivery; a total including `touched` understat
 
 > Pull work from Partyline, don't pick your own:
 > `partyline work next` claims the highest-impact ready item on the current sprint board
-> (or a P0/P1 waiting off-board).
+> (then the backlog — other live sprints — then a P0/P1 waiting off-board).
 > Record milestones with `partyline sprint record-event --issue <num> --repo o/r --type
 > branch_created|pr_opened|pr_merged|deployed|validation_passed|closed`.
 > Stuck? `partyline work release --issue o/r#<num>` gives it back.
-> 404 means nothing ready *on the board or P0/P1* — check `queue audit`, not the issue list.
+> 404 means nothing ready *in any layer* — check `queue audit`, not the issue list.
 
 ## Keeping the board synced with GitHub (#44/#49)
 

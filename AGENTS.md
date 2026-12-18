@@ -58,8 +58,8 @@ Key CLI commands:
 - `partyline sprint reconcile --sprint 18` — audit Lakebase state against deploy stamps and evidence comments.
 - `partyline sprint seed <N> <file>` — bulk-enroll the committed set at sprint start
   (`SPRINT_NN_TRACKING.md` or JSON). The board is the denominator: un-enrolled issues are
-  invisible to every progress rollup, and only P0/P1 (`PARTYLINE_QUEUE_HP_BAND`) reach
-  `work next` sprint-scoped without enrollment.
+  invisible to every progress rollup, and sprint-scoped `work next` reaches them only via
+  another live sprint's board or the P0/P1 layer (`PARTYLINE_QUEUE_HP_BAND`).
 
 Work allocation and validation (see `/skills/partyline-sprint-ops.md` on the app for the
 full runbook):

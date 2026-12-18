@@ -94,7 +94,7 @@ class Next(BaseModel):
     agent_id: str = Field(min_length=1, max_length=200)
     queue: str | None = Field(None, max_length=200)  # a repo ("Aura" or "covasant/Aura"); default: the agent's own
     branch: str | None = Field(None, max_length=200)
-    sprint: int | None = Field(None, ge=0)  # pull items on this sprint's board OR at/below HIGH_PRIORITY_BAND; 0 = current sprint
+    sprint: int | None = Field(None, ge=0)  # layered pull: board, then other live sprints, then band <= HIGH_PRIORITY_BAND; 0 = current
 
 
 class Release(BaseModel):
@@ -106,7 +106,7 @@ class Release(BaseModel):
 
 
 # claimed = a live row in `claims` for this issue; compared case-insensitively because repo casing varies
-_SELECT = """
+_SELECT_COLS = """
 SELECT w.source_ref, w.repo, w.number, w.title, w.url, w.gh_state, w.priority, w.severity, w.points, w.cluster,
        w.band, w.claim_label, w.external_claim, w.excluded_by, w.operator, w.gh_created_at, w.gh_updated_at, w.first_seen_at, w.synced_at,
        c.agent_id AS claimed_by, c.expires_at AS claimed_until,
@@ -115,10 +115,12 @@ SELECT w.source_ref, w.repo, w.number, w.title, w.url, w.gh_state, w.priority, w
             WHEN w.excluded_by IS NOT NULL THEN 'excluded'
             WHEN w.external_claim IS NOT NULL THEN 'external'
             WHEN w.band IS NULL OR w.points IS NULL THEN 'untriaged'
-            ELSE 'ready' END AS state
+            ELSE 'ready' END AS state"""
+_SELECT_FROM = """
   FROM work_items w
   LEFT JOIN claims c ON lower(c.resource_path) = lower('issue:' || w.source_ref) AND c.expires_at > now()
 """
+_SELECT = _SELECT_COLS + _SELECT_FROM
 _ORDER = " ORDER BY w.band NULLS LAST, w.points NULLS LAST, w.gh_created_at NULLS LAST, w.source_ref"
 
 
@@ -226,8 +228,10 @@ def form_clusters(ready: list[dict]) -> list[list[dict]]:
             unit.append(m)
             total += m["points"]
         units.append(unit)
-    # cluster priority = best member's band; then the cheaper unit first, as single issues are ordered
-    units.sort(key=lambda u: (u[0]["band"], sum(m["points"] for m in u), _key(u[0])))
+    # cluster layer = best member's pull_tier (sprint-scoped pulls only; unscoped rows carry none);
+    # then band, then the cheaper unit first, as single issues are ordered
+    units.sort(key=lambda u: (min(m.get("pull_tier", 0) for m in u),
+                              u[0]["band"], sum(m["points"] for m in u), _key(u[0])))
     return units
 
 
@@ -253,6 +257,8 @@ def _journal_next(body: Next, result: str, sprint_no: int | None, unit: dict | N
     if unit:
         attrs["members"] = [m["source_ref"] for m in unit["members"]]
         attrs["band"] = unit.get("cluster_priority")
+        if unit.get("pull_tier") is not None:
+            attrs["pull_tier"] = unit["pull_tier"]
         attrs["points"] = unit.get("cluster_points")
         attrs["resumed"] = unit["resumed"]
     events.emit_internal("work.next", source="partyline.workq",
@@ -284,7 +290,8 @@ def _record_sprint_claims(agent_id: str, sprint_no: int | None, unit: dict) -> N
 
 def next_item(body: Next) -> dict:
     """Resume this seat's own claimed unit, else claim the best ready cluster in scope (all members, or none).
-    `sprint` scopes the pull to that sprint's board plus high-priority items anywhere in scope
+    `sprint` scopes the pull in three draining layers — this sprint's board, then other live
+    sprints (the backlog / next sprint), then high-priority items anywhere in scope
     (`0` resolves the current sprint)."""
     from . import db
     from . import sprint as sprint_mod
@@ -296,14 +303,25 @@ def next_item(body: Next) -> dict:
         if cur is None:
             raise LookupError("no active sprint to scope the pull to; pull unscoped instead (work next --all)")
         sprint_no = active_sprint
-    # Sprint scope is a LEFT join: candidates are board members OR high-priority work anywhere in
-    # scope (band <= HIGH_PRIORITY_BAND) — "sprint items or high-priority items" (Alan, 2026-12-18).
-    join_sql, join_args, sprint_eligible_sql, sprint_eligible_args = "", [], "", []
+    # Sprint scope is two LEFT joins forming three pull layers (Alan, 2026-12-18):
+    #   0. enrolled on this sprint's board
+    #   1. enrolled on any other live sprint (status <> 'completed') — the backlog / next sprint
+    #   2. high-priority work anywhere in scope (band <= HIGH_PRIORITY_BAND)
+    # Layers drain strictly in order; band -> points -> oldest orders inside each layer.
+    cols_sql, join_sql, join_args, sprint_eligible_sql, sprint_eligible_args = _SELECT_COLS, "", [], "", []
     if sprint_no is not None:
+        cols_sql += (", CASE WHEN si.issue_number IS NOT NULL THEN 0"
+                     "      WHEN os.issue_number IS NOT NULL THEN 1 ELSE 2 END AS pull_tier")
         join_sql = (" LEFT JOIN sprint_items si ON si.sprint_number = %s AND lower(si.repo) = lower(w.repo)"
-                    " AND si.issue_number = w.number")
-        join_args = [sprint_no]
-        sprint_eligible_sql = " AND (si.issue_number IS NOT NULL OR w.band <= %s)"
+                    " AND si.issue_number = w.number"
+                    " LEFT JOIN (SELECT DISTINCT lower(si2.repo) AS repo, si2.issue_number"
+                    "            FROM sprint_items si2"
+                    "            JOIN sprints s2 ON s2.sprint_number = si2.sprint_number"
+                    "            WHERE si2.sprint_number <> %s AND s2.status <> 'completed')"
+                    "        os ON os.repo = lower(w.repo) AND os.issue_number = w.number")
+        join_args = [sprint_no, sprint_no]
+        sprint_eligible_sql = (" AND (si.issue_number IS NOT NULL OR os.issue_number IS NOT NULL"
+                               " OR w.band <= %s)")
         sprint_eligible_args = [HIGH_PRIORITY_BAND]
     # #98 (Alan, 2026-12-16): `use-case` keeps excluding globally EXCEPT for items on the ACTIVE sprint
     # board that are fully triaged (band+points+cluster) and carry none of needs-spec/pending-deploy/deployed.
@@ -329,7 +347,7 @@ def next_item(body: Next) -> dict:
             return out
         scope_sql, scope_args = _scope_sql(body.queue, agent["repo"])
         ready = conn.execute(
-            _SELECT + join_sql +
+            cols_sql + _SELECT_FROM + join_sql +
             " WHERE w.gh_state='open' AND c.agent_id IS NULL AND w.external_claim IS NULL"
             " AND (w.excluded_by IS NULL" + uc_sql + ")"
             " AND w.band IS NOT NULL AND w.points IS NOT NULL" + sprint_eligible_sql + scope_sql,
@@ -343,6 +361,8 @@ def next_item(body: Next) -> dict:
         if ok:
             with db.get_pool().connection() as conn:
                 out = _unit(unit, False, conn)
+            if sprint_no is not None:
+                out["pull_tier"] = min(m.get("pull_tier", 0) for m in unit)
             _record_sprint_claims(body.agent_id, sprint_no, out)
             _journal_next(body, "claimed", sprint_no, out)
             return out

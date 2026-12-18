@@ -343,21 +343,24 @@ Key CLI commands:
 
 ## Pulling work — `work next` and the sprint board
 
-`partyline work next` claims the best ready item **on the current sprint's board — or
-high-priority (P0/P1) anywhere in scope** and hands it to you atomically — priority band
-(P0 first) → fewest points → oldest; clusters come out whole. `--sprint N` scopes to
-sprint N's board (same union); `--all` pulls from the whole queue regardless of sprint
-enrollment; `--github` also leaves the claim marks on the issue. Re-running resumes your
-held item instead of double-claiming. Every pull — hit or miss — is journaled as a
-`work.next` domain event.
+`partyline work next` claims the best ready item in the sprint scope's three layers —
+**the current sprint's board, then other live sprints (the backlog / next sprint), then
+high-priority (P0/P1) work anywhere in scope** — and hands it to you atomically. Layers
+drain in order; within a layer it's priority band (P0 first) → fewest points → oldest;
+clusters come out whole. `--sprint N` scopes to sprint N (same layers); `--all` pulls
+from the whole queue regardless of sprint enrollment; `--github` also leaves the claim
+marks on the issue. Re-running resumes your held item instead of double-claiming. Every
+pull — hit or miss — is journaled as a `work.next` domain event.
 
-An item is sprint-pullable when it is **enrolled on the sprint board** or **at or above
-the high-priority band** (P0/P1 by default — `PARTYLINE_QUEUE_HP_BAND`), and in all cases
-**in the queue mirror** (`partyline queue sync --repo o/r`) and **triaged** (a
-`P0`–`P3`/`severity` band plus an `sp-N`/`effort:N` label, no excluded label, open,
-unclaimed). Enrollment is the sprint-commit step (`partyline sprint seed`, or
-`record-event --type planned`) and the board is also the denominator every sprint report
-measures. Full sprint runbook: fetch `/skills/partyline-sprint-ops.md` from the app.
+An item is sprint-pullable when it is **enrolled on the scoped sprint's board** (layer 1),
+**enrolled on another non-completed sprint** (layer 2 — a `planned` sprint doubles as the
+backlog), or **at or above the high-priority band** (layer 3 — P0/P1 by default,
+`PARTYLINE_QUEUE_HP_BAND`); and in all cases **in the queue mirror** (`partyline queue
+sync --repo o/r`) and **triaged** (a `P0`–`P3`/`severity` band plus an `sp-N`/`effort:N`
+label, no excluded label, open, unclaimed). Enrollment is the sprint-commit step
+(`partyline sprint seed`, or `record-event --type planned`) and the board is also the
+denominator every sprint report measures. Full sprint runbook:
+fetch `/skills/partyline-sprint-ops.md` from the app.
 
 Feed and inspect the queue: `partyline queue sync|list|audit --repo o/r` (every sync also
 piggybacks the repo's recently-closed issues, so closures reach the mirror without waiting
