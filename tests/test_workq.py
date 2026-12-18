@@ -331,7 +331,8 @@ async def test_use_case_is_ignored_for_triaged_items_on_the_active_board(line):
 @pytest.mark.anyio
 async def test_sprint_scoped_pull_is_journaled(line):
     c, a, b = line.client, line.ag["a"], line.ag["b"]
-    await line.sync([line.iss(1, ["P0", "sp-8"]), line.iss(2, ["P3", "sp-1"])])
+    # #1 is P2 off-board: above the HIGH_PRIORITY_BAND union, so it is NOT sprint-pullable
+    await line.sync([line.iss(1, ["P2", "sp-8"]), line.iss(2, ["P3", "sp-1"])])
     # enroll only #2 on the sprint board, as committed work (any event materializes the sprint_items row)
     r = await c.post(f"/api/sprint/{line.sprint}/events",
                      json={"issue_number": 2, "repo": line.repo, "event_type": "planned",
@@ -359,5 +360,31 @@ async def test_sprint_scoped_pull_is_journaled(line):
     # an unscoped pull still works and auto-enrolls what it touches on the current sprint as `touched`
     r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo})
     assert r.status_code == 200 and r.json()["source_ref"].endswith("#1")
+
+
+@pytest.mark.anyio
+async def test_sprint_pull_also_takes_high_priority_items_off_board(line):
+    """2026-12-18 (Alan): sprint scope = board members UNION high-priority items (band <=
+    HIGH_PRIORITY_BAND) anywhere in scope — a P0/P1 must not wait behind sprint bookkeeping."""
+    c, a, b = line.client, line.ag["a"], line.ag["b"]
+    await line.sync([line.iss(1, ["P1", "sp-2"]),                     # HP, NOT enrolled -> pullable by union
+                     line.iss(2, ["P3", "sp-1"]),                     # enrolled -> pullable
+                     line.iss(3, ["P2", "sp-1"])])                    # off-board P2 -> not pullable
+    r = await c.post(f"/api/sprint/{line.sprint}/events",
+                     json={"issue_number": 2, "repo": line.repo, "event_type": "planned",
+                           "agent_id": a, "payload": {"origin": "committed"}})
+    assert r.status_code == 200, r.text
+    # POSITIVE: the off-board P1 goes first (band order), ahead of the enrolled P3
+    r = await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#1"), r.text
+    # POSITIVE: the enrolled P3 follows — board membership still makes it pullable
+    r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#2"), r.text
+    # NEGATIVE: the off-board P2 is never sprint-pullable — union is sprint OR high-priority, not "any"
+    third = f"wq_hp_{line.repo[-8:]}"
+    await c.post("/api/agents", json={"agent_id": third, "owner": "test", "repo": line.repo.split("/")[1]})
+    r = await c.post("/api/queue/next", json={"agent_id": third, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 404
+    assert (await line.states())["3"] == "ready"
     items = (await c.get(f"/api/sprint/{line.sprint}/items")).json()
     assert {i["issue_number"]: i["origin"] for i in items} == {1: "touched", 2: "committed"}

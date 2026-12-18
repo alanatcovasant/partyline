@@ -201,7 +201,8 @@ def add_parser(sub):
     p.add_argument("--queue", help="A repo (Aura or covasant/Aura). Default: the repo you registered with")
     g = p.add_mutually_exclusive_group()
     g.add_argument("--sprint", nargs="?", const=0, default=0, type=int, metavar="N",
-                   help="Only pull items enrolled on sprint N's board (default: the current sprint)")
+                   help="Pull items enrolled on sprint N's board, plus P0/P1 anywhere in scope "
+                        "(default: the current sprint)")
     g.add_argument("--all", dest="any_scope", action="store_true",
                    help="Ignore the sprint board; pull the best ready item anywhere in the queue")
     p.add_argument("--branch")
