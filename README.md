@@ -453,8 +453,9 @@ partyline work release --issue covasant/aura#1373 --note "releasing due to block
 
 ### Sprint ledger (`partyline sprint`)
 
-The operational ledger for sprints — enrolled items (`sprint_items`) are both the pull
-set for `work next` and the denominator of every progress rollup:
+The operational ledger for sprints — enrolled items (`sprint_items`) are the
+denominator of every progress rollup and the bulk of the `work next` pull set (a
+sprint-scoped pull also takes P0/P1 items anywhere in scope):
 
 ```bash
 # Enroll the committed set at sprint start (SPRINT_NN_TRACKING.md or JSON batch)

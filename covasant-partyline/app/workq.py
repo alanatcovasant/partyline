@@ -22,6 +22,9 @@ from pydantic import BaseModel, Field
 log = logging.getLogger(__name__)
 
 WORK_TTL_SECONDS = int(os.getenv("PARTYLINE_WORK_CLAIM_TTL", "14400"))  # 4h, renewed by re-pulling
+# A sprint-scoped pull also takes items at this band or better even when not on the board —
+# a P0/P1 must not wait behind sprint bookkeeping. Override with PARTYLINE_QUEUE_HP_BAND.
+HIGH_PRIORITY_BAND = int(os.getenv("PARTYLINE_QUEUE_HP_BAND", "1"))
 FIB = (1, 2, 3, 5, 8, 13)
 CLAIM_LABEL = "partyline:claimed"
 TEST_PREFIX = "zz/"
@@ -91,7 +94,7 @@ class Next(BaseModel):
     agent_id: str = Field(min_length=1, max_length=200)
     queue: str | None = Field(None, max_length=200)  # a repo ("Aura" or "covasant/Aura"); default: the agent's own
     branch: str | None = Field(None, max_length=200)
-    sprint: int | None = Field(None, ge=0)  # only pull items enrolled on this sprint's board; 0 = current sprint
+    sprint: int | None = Field(None, ge=0)  # pull items on this sprint's board OR at/below HIGH_PRIORITY_BAND; 0 = current sprint
 
 
 class Release(BaseModel):
@@ -281,7 +284,8 @@ def _record_sprint_claims(agent_id: str, sprint_no: int | None, unit: dict) -> N
 
 def next_item(body: Next) -> dict:
     """Resume this seat's own claimed unit, else claim the best ready cluster in scope (all members, or none).
-    `sprint` restricts the pull to items enrolled on that sprint's board (`0` resolves the current sprint)."""
+    `sprint` scopes the pull to that sprint's board plus high-priority items anywhere in scope
+    (`0` resolves the current sprint)."""
     from . import db
     from . import sprint as sprint_mod
 
@@ -292,12 +296,15 @@ def next_item(body: Next) -> dict:
         if cur is None:
             raise LookupError("no active sprint to scope the pull to; pull unscoped instead (work next --all)")
         sprint_no = active_sprint
-    # Sprint scope is a join, not a second pass: only issues enrolled on that board are even candidates.
-    join_sql, join_args = "", []
+    # Sprint scope is a LEFT join: candidates are board members OR high-priority work anywhere in
+    # scope (band <= HIGH_PRIORITY_BAND) — "sprint items or high-priority items" (Alan, 2026-12-18).
+    join_sql, join_args, sprint_eligible_sql, sprint_eligible_args = "", [], "", []
     if sprint_no is not None:
-        join_sql = (" JOIN sprint_items si ON si.sprint_number = %s AND lower(si.repo) = lower(w.repo)"
+        join_sql = (" LEFT JOIN sprint_items si ON si.sprint_number = %s AND lower(si.repo) = lower(w.repo)"
                     " AND si.issue_number = w.number")
         join_args = [sprint_no]
+        sprint_eligible_sql = " AND (si.issue_number IS NOT NULL OR w.band <= %s)"
+        sprint_eligible_args = [HIGH_PRIORITY_BAND]
     # #98 (Alan, 2026-12-16): `use-case` keeps excluding globally EXCEPT for items on the ACTIVE sprint
     # board that are fully triaged (band+points+cluster) and carry none of needs-spec/pending-deploy/deployed.
     # excluded_by is first-match, so the disqualifiers are checked on the labels array — a row whose
@@ -325,8 +332,8 @@ def next_item(body: Next) -> dict:
             _SELECT + join_sql +
             " WHERE w.gh_state='open' AND c.agent_id IS NULL AND w.external_claim IS NULL"
             " AND (w.excluded_by IS NULL" + uc_sql + ")"
-            " AND w.band IS NOT NULL AND w.points IS NOT NULL" + scope_sql,
-            join_args + uc_args + scope_args).fetchall()
+            " AND w.band IS NOT NULL AND w.points IS NOT NULL" + sprint_eligible_sql + scope_sql,
+            join_args + uc_args + sprint_eligible_args + scope_args).fetchall()
         conn.commit()
     for unit in form_clusters(ready)[:25]:
         ok, _rows, _blocker = db.claim_targets(

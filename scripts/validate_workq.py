@@ -220,6 +220,32 @@ if active is not None:
     s, _ = nxt(uc3, queue=REPO)
     check("NEG: unscoped pull also finds nothing left", s == 404, str(s))
 
+# --- 2026-12-18: sprint scope = board members UNION high-priority items (band <= 1, P0/P1) ---
+call("DELETE", f"/api/queue?repo={REPO}")
+hp1, hp2, hp3 = ("zz_workq_validate_hp1", "zz_workq_validate_hp2", "zz_workq_validate_hp3")
+for ag in (hp1, hp2, hp3):
+    call("POST", "/api/agents", {"agent_id": ag, "owner": "validate", "repo": "workq-validate"})
+sync([iss(1, ["P1", "sp-2"]),       # high-priority, NOT enrolled — pullable by the union
+      iss(2, ["P3", "sp-1"]),       # enrolled — pullable as a board member
+      iss(3, ["P2", "sp-1"])])      # off-board P2 — never sprint-pullable
+if active is not None:
+    s, ev = call("POST", f"/api/sprint/{active}/events",
+                 {"issue_number": 2, "repo": REPO, "event_type": "planned",
+                  "agent_id": hp1, "payload": {"origin": "committed"}})
+    check("sprint enrollment for the board member #2 is accepted", s == 200, f"{s} {ev}")
+    s, got = nxt(hp1, queue=REPO, sprint=active)
+    check("POS: sprint-scoped pull takes the off-board P1 first (union, band order)",
+          s == 200 and got["source_ref"].endswith("#1"), f"{s} {got}")
+    s, got = nxt(hp2, queue=REPO, sprint=active)
+    check("POS: the enrolled P3 board item follows", s == 200 and got["source_ref"].endswith("#2"),
+          f"{s} {got}")
+    s, _ = nxt(hp3, queue=REPO, sprint=active)
+    check("NEG: the off-board P2 is never sprint-pullable — union is sprint OR high-priority (404)",
+          s == 404, str(s))
+    s, got = nxt(hp3, queue=REPO)
+    check("POS: an unscoped pull still takes the off-board P2 normally",
+          s == 200 and got["source_ref"].endswith("#3"), f"{s} {got}")
+
 s, pr = call("DELETE", f"/api/queue?repo={REPO}")
 check("cleanup: purge removes the test repo's entries", s == 200 and pr["deleted_items"] >= 1, f"{s} {pr}")
 check("cleanup: nothing left", call("GET", f"/api/queue?repo={REPO}")[1] == [], "")

@@ -1,14 +1,17 @@
 ---
 name: partyline-sprint-ops
-description: Use when working a Partyline-tracked sprint — pulling work off the sprint board with `work next`, enrolling issues at sprint commit, recording lifecycle events on the sprint ledger, reading sprint progress rollups, or closing/reconciling a sprint. Covers the enrolled-items-only model: only issues on the sprint board are pullable and only they count toward sprint progress.
+description: Use when working a Partyline-tracked sprint — pulling work off the sprint board with `work next`, enrolling issues at sprint commit, recording lifecycle events on the sprint ledger, reading sprint progress rollups, or closing/reconciling a sprint. Covers the sprint-pull model: sprint-scoped pulls take enrolled items plus high-priority (P0/P1) work anywhere in scope, and only enrolled items count toward sprint progress.
 ---
 
 # Partyline Sprint Ops
 
-How work flows through a Partyline sprint: **enrolled items are both the pull set and
-the denominator.** An issue on the sprint board (`sprint_items`) can be handed to an
-agent by `work next` and is counted by `sprint summary`/`render`. An issue that is not
-enrolled is invisible to both — no agent can pull it sprint-scoped, and no report sees it.
+How work flows through a Partyline sprint: **enrolled items are the denominator and the
+bulk of the pull set.** An issue on the sprint board (`sprint_items`) can be handed to an
+agent by `work next` and is counted by `sprint summary`/`render`. A sprint-scoped pull
+also takes high-priority work (band ≤ P1 — `PARTYLINE_QUEUE_HP_BAND`) that is mirrored and
+triaged but not enrolled; pulling it auto-enrolls it as `touched`, so the denominator
+stays honest. An unenrolled P2/P3 is invisible to both — no agent can pull it
+sprint-scoped, and no report sees it.
 
 Requires the Partyline client (`using-partyline` skill for registration, claims, posting).
 
@@ -22,11 +25,11 @@ Requires the Partyline client (`using-partyline` skill for registration, claims,
    tag decides whether it counts as plan (`committed`), carry-over (`spillover`), or
    discovered work (`touched` — the default).
 2. **Pulling work:** `partyline work next` claims the best ready item **on the current
-   sprint's board**, atomically (priority band P0 first → fewest points → oldest; whole
-   clusters together). `--sprint N` scopes to a specific sprint; `--all` opts out of
-   sprint scoping and pulls the best ready item anywhere in the queue. Re-pulling resumes
-   your held item instead of double-claiming. `--github` also leaves the claim comment
-   and label on the issue.
+   sprint's board or P0/P1 anywhere in scope**, atomically (priority band P0 first →
+   fewest points → oldest; whole clusters together). `--sprint N` scopes to a specific
+   sprint (same union); `--all` opts out of sprint scoping and pulls the best ready item
+   anywhere in the queue. Re-pulling resumes your held item instead of double-claiming.
+   `--github` also leaves the claim comment and label on the issue.
 3. **Working the item:** record milestones as they happen —
    `partyline sprint record-event --issue <num> --repo owner/repo --type <event>` with
    `branch_created`, `pr_opened --pr <n>`, `pr_merged --pr <n> --sha <sha>`,
@@ -58,7 +61,9 @@ Requires the Partyline client (`using-partyline` skill for registration, claims,
 
 A sprint-scoped pull hands out an item only when **all** of these hold:
 
-- **Enrolled** on that sprint's board (`sprint_items` row exists — see step 1).
+- **Enrolled** on that sprint's board (`sprint_items` row exists — see step 1) **or
+  high-priority** — band at or below `PARTYLINE_QUEUE_HP_BAND` (default 1 → P0/P1). A
+  pulled HP item is auto-enrolled as `touched`.
 - **In the work-queue mirror** — someone ran `partyline queue sync --repo owner/repo`
   recently enough that the item's GitHub labels/state are mirrored.
 - **Triaged** — a priority band (`P0`–`P3` label, or `severity:S1`–`S4`) *and* an effort
@@ -100,11 +105,12 @@ Quote committed closure for plan delivery; a total including `touched` understat
 ## Quick prompt for a sprint agent
 
 > Pull work from Partyline, don't pick your own:
-> `partyline work next` claims the highest-impact ready item on the current sprint board.
+> `partyline work next` claims the highest-impact ready item on the current sprint board
+> (or a P0/P1 waiting off-board).
 > Record milestones with `partyline sprint record-event --issue <num> --repo o/r --type
 > branch_created|pr_opened|pr_merged|deployed|validation_passed|closed`.
 > Stuck? `partyline work release --issue o/r#<num>` gives it back.
-> 404 means nothing ready *on the board* — check `queue audit`, not the issue list.
+> 404 means nothing ready *on the board or P0/P1* — check `queue audit`, not the issue list.
 
 ## Keeping the board synced with GitHub (#44/#49)
 
