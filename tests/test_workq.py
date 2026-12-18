@@ -363,24 +363,26 @@ async def test_sprint_scoped_pull_is_journaled(line):
 
 
 @pytest.mark.anyio
-async def test_sprint_pull_also_takes_high_priority_items_off_board(line):
-    """2026-12-18 (Alan): sprint scope = board members UNION high-priority items (band <=
-    HIGH_PRIORITY_BAND) anywhere in scope — a P0/P1 must not wait behind sprint bookkeeping."""
+async def test_sprint_pull_takes_high_priority_items_after_the_board_drains(line):
+    """2026-12-18 (Alan): sprint scope drains in layers — board members first, then other live
+    sprints, then high-priority items (band <= HIGH_PRIORITY_BAND) anywhere in scope."""
     c, a, b = line.client, line.ag["a"], line.ag["b"]
-    await line.sync([line.iss(1, ["P1", "sp-2"]),                     # HP, NOT enrolled -> pullable by union
-                     line.iss(2, ["P3", "sp-1"]),                     # enrolled -> pullable
+    await line.sync([line.iss(1, ["P1", "sp-2"]),                     # HP, NOT enrolled -> last layer
+                     line.iss(2, ["P3", "sp-1"]),                     # enrolled -> first layer
                      line.iss(3, ["P2", "sp-1"])])                    # off-board P2 -> not pullable
     r = await c.post(f"/api/sprint/{line.sprint}/events",
                      json={"issue_number": 2, "repo": line.repo, "event_type": "planned",
                            "agent_id": a, "payload": {"origin": "committed"}})
     assert r.status_code == 200, r.text
-    # POSITIVE: the off-board P1 goes first (band order), ahead of the enrolled P3
+    # POSITIVE: the enrolled P3 goes first — the board layer drains before band order applies
     r = await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo, "sprint": line.sprint})
-    assert r.status_code == 200 and r.json()["source_ref"].endswith("#1"), r.text
-    # POSITIVE: the enrolled P3 follows — board membership still makes it pullable
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#2") \
+        and r.json()["pull_tier"] == 0, r.text
+    # POSITIVE: the off-board P1 follows — once the board is empty the high-priority layer feeds
     r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo, "sprint": line.sprint})
-    assert r.status_code == 200 and r.json()["source_ref"].endswith("#2"), r.text
-    # NEGATIVE: the off-board P2 is never sprint-pullable — union is sprint OR high-priority, not "any"
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#1") \
+        and r.json()["pull_tier"] == 2, r.text
+    # NEGATIVE: the off-board P2 is never sprint-pullable — layers are sprint/backlog/HP, not "any"
     third = f"wq_hp_{line.repo[-8:]}"
     await c.post("/api/agents", json={"agent_id": third, "owner": "test", "repo": line.repo.split("/")[1]})
     r = await c.post("/api/queue/next", json={"agent_id": third, "queue": line.repo, "sprint": line.sprint})
@@ -388,3 +390,49 @@ async def test_sprint_pull_also_takes_high_priority_items_off_board(line):
     assert (await line.states())["3"] == "ready"
     items = (await c.get(f"/api/sprint/{line.sprint}/items")).json()
     assert {i["issue_number"]: i["origin"] for i in items} == {1: "touched", 2: "committed"}
+
+
+@pytest.mark.anyio
+async def test_sprint_pull_drains_the_backlog_layer_before_high_priority(line):
+    """Layer 2 (Alan, 2026-12-18): items enrolled on OTHER live sprints — the backlog or the next
+    sprint — feed a sprint-scoped pull after the scoped board drains but before high-priority work."""
+    c, a, b = line.client, line.ag["a"], line.ag["b"]
+    other, done = line.sprint + 1, line.sprint + 2
+    await line.sync([line.iss(1, ["P1", "sp-2"]),                     # off-board HP -> layer 3
+                     line.iss(2, ["P3", "sp-1"]),                     # scoped board -> layer 1
+                     line.iss(3, ["P3", "sp-1"]),                     # other live sprint -> layer 2
+                     line.iss(4, ["P2", "sp-1"]),                     # completed sprint -> not pullable
+                     line.iss(5, ["P2", "sp-1"])])                    # off-board P2 -> not pullable
+    for num, sp in ((2, line.sprint), (3, other), (4, done)):
+        r = await c.post(f"/api/sprint/{sp}/events",
+                         json={"issue_number": num, "repo": line.repo, "event_type": "planned",
+                               "agent_id": a, "payload": {"origin": "committed"}})
+        assert r.status_code == 200, r.text
+    from app import db
+    with db.get_pool().connection() as conn:
+        conn.execute("UPDATE sprints SET status='completed' WHERE sprint_number = %s", (done,))
+        conn.commit()
+    # layer 1: the board member
+    r = await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#2") \
+        and r.json()["pull_tier"] == 0, r.text
+    # layer 2: the item queued on the other live sprint
+    r = await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#3") \
+        and r.json()["pull_tier"] == 1, r.text
+    # layer 3: high-priority work anywhere in scope
+    third = f"wq_lyr_{line.repo[-8:]}"
+    await c.post("/api/agents", json={"agent_id": third, "owner": "test", "repo": line.repo.split("/")[1]})
+    r = await c.post("/api/queue/next", json={"agent_id": third, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 200 and r.json()["source_ref"].endswith("#1") \
+        and r.json()["pull_tier"] == 2, r.text
+    # NEGATIVE: nothing left for a fresh seat — the completed-sprint member (#4) and the
+    # off-board P2 (#5) stay out (a re-pull by a holder would just resume its own item)
+    fourth = f"wq_lyr4_{line.repo[-8:]}"
+    await c.post("/api/agents", json={"agent_id": fourth, "owner": "test", "repo": line.repo.split("/")[1]})
+    r = await c.post("/api/queue/next", json={"agent_id": fourth, "queue": line.repo, "sprint": line.sprint})
+    assert r.status_code == 404
+    # the fixture only owns line.sprint; retire the extra sprint rows this test materialized
+    with db.get_pool().connection() as conn:
+        conn.execute("DELETE FROM sprints WHERE sprint_number = ANY(%s)", ([other, done],))
+        conn.commit()
