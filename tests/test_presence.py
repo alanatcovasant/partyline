@@ -38,7 +38,7 @@ def test_negative_age_from_clock_skew_does_not_render_as_minus():
 
 @pytest.mark.parametrize(
     "heartbeat_age, expected",
-    [(0, LIVE), (300, LIVE), (301, IDLE), (3600, IDLE), (3601, STALE), (68400, STALE)],
+    [(0, LIVE), (300, LIVE), (301, IDLE), (3600, IDLE), (86400, IDLE), (86401, STALE), (90000, STALE)],
 )
 def test_status_comes_from_the_heartbeat_clock(heartbeat_age, expected):
     assert classify(heartbeat_age, read_age_seconds=0)["status"] == expected
@@ -46,7 +46,7 @@ def test_status_comes_from_the_heartbeat_clock(heartbeat_age, expected):
 
 def test_reading_comes_from_the_read_clock_independently():
     """The case the roster could never show: alive and posting, but not consuming."""
-    busy_but_deaf = classify(heartbeat_age_seconds=10, read_age_seconds=68400)
+    busy_but_deaf = classify(heartbeat_age_seconds=10, read_age_seconds=90000)
     assert busy_but_deaf["status"] == LIVE
     assert busy_but_deaf["reading"] is False
 
@@ -70,8 +70,8 @@ def test_describe_is_terse_when_everything_is_fine():
 
 
 def test_describe_names_both_clocks_when_something_is_cold():
-    text = describe(classify(68400, 68400))
-    assert "stale" in text and "19h" in text
+    text = describe(classify(90000, 90000))
+    assert "stale" in text and "1d" in text
 
 
 def test_no_warning_for_a_live_reading_recipient():
@@ -79,7 +79,7 @@ def test_no_warning_for_a_live_reading_recipient():
 
 
 def test_warning_names_the_recipient_and_does_not_claim_message_loss():
-    warning = delivery_warning("alan_aura_2", classify(68400, 68400))
+    warning = delivery_warning("alan_aura_2", classify(90000, 90000))
     assert "alan_aura_2" in warning
     # The message IS durable — a warning that implied loss would be a lie, and would push
     # senders toward pointless resends.

@@ -50,6 +50,7 @@ def clean_env(monkeypatch):
         "PARTYLINE_URL",
         "PARTYLINE_PROFILE",
         "PARTYLINE_TOKEN",
+        "PARTYLINE_HOOK_FORMAT",
         "DATABRICKS_CONFIG_PROFILE",
         "KIMI_CODE_HOME",
         "KIMI_PLUGIN_ROOT",

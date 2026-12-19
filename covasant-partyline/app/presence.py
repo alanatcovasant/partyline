@@ -24,7 +24,7 @@ STALE = "stale"
 # Defaults mirror config.presence_live_seconds / presence_idle_seconds. Restated here so
 # the module stays importable and testable on its own.
 DEFAULT_LIVE_SECONDS = 300
-DEFAULT_IDLE_SECONDS = 3600
+DEFAULT_IDLE_SECONDS = 86400
 
 
 def humanize_age(seconds: int | float | None) -> str:
