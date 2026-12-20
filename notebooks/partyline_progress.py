@@ -69,7 +69,7 @@ task_label = dbutils.widgets.get("task_label")
 # COMMAND ----------
 from databricks.sdk import WorkspaceClient
 
-w = WorkspaceClient()
+w = WorkspaceClient(product="partyline", product_version="0.0.0")
 # job_id / run_id come from job parameters (Change 2), resolved from dynamic value
 # references — NOT from getContext().tags(), which raises Py4JSecurityException on
 # serverless compute (CommandContext is not whitelisted).

@@ -47,7 +47,7 @@ def main() -> None:
     project_id, branch_id, endpoint_id = _parse(ENDPOINT_NAME)
     project = f"projects/{project_id}"
     branch = f"{project}/branches/{branch_id}"
-    w = WorkspaceClient()
+    w = WorkspaceClient(product="partyline", product_version="0.0.0")
 
     try:
         w.postgres.get_project(name=project)

@@ -318,7 +318,7 @@ def _resolve_mcp_url(cfg: Config, url: str | None, app_name: str | None) -> str:
     from databricks.sdk import WorkspaceClient
 
     try:
-        app = WorkspaceClient(config=cfg).apps.get(name=app_name)
+        app = WorkspaceClient(config=cfg, product="partyline", product_version="0.0.0").apps.get(name=app_name)
     except Exception as exc:
         log.error(
             "Failed to resolve app '%s' via SDK (%s: %s) — check the name, the profile's "

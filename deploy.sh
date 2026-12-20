@@ -18,7 +18,7 @@ if [ -d "$ROOT/.venv/bin" ]; then
   export PATH="$ROOT/.venv/bin:$PATH"
 fi
 
-echo "==> 0/3 Stamping build version"
+echo "==> 0/6 Stamping build version"
 BUILD_TS="$(date -u +%Y%m%d.%H%M)"
 GIT_COMMIT="$(git rev-parse --short=8 HEAD 2>/dev/null || echo 'unknown')"
 GIT_DIRTY="$(git diff --quiet 2>/dev/null && echo '' || echo '.dirty')"
@@ -37,11 +37,18 @@ __build_host__ = "${BUILD_HOST}"
 EOF
 echo "    version=${FULL_VERSION} commit=${GIT_COMMIT}${GIT_DIRTY} host=${BUILD_HOST}"
 
-echo "==> 1/3 Provisioning Lakebase ($ENDPOINT_NAME) on profile $PROFILE"
+# Tag every Databricks CLI control-plane call in this deploy with a partyline user-agent
+# product. This is audit/request attribution; billing tags are provisioned below.
+case " ${DATABRICKS_USER_AGENT_EXTRA:-} " in
+  *" partyline/"*) ;;
+  *) export DATABRICKS_USER_AGENT_EXTRA="partyline/${BASE_VERSION}${DATABRICKS_USER_AGENT_EXTRA:+ ${DATABRICKS_USER_AGENT_EXTRA}}" ;;
+esac
+
+echo "==> 1/6 Provisioning Lakebase ($ENDPOINT_NAME) on profile $PROFILE"
 ENDPOINT_NAME="$ENDPOINT_NAME" DATABRICKS_CONFIG_PROFILE="$PROFILE" \
   python scripts/provision_lakebase.py
 
-echo "==> 1.5/3 Migrating schema as owner (owner-only DDL the app SP can't run)"
+echo "==> 1.5/6 Migrating schema as owner (owner-only DDL the app SP can't run)"
 # The app connects as its service principal, which does NOT own the partyline tables, so
 # ALTER/CREATE INDEX from the app's init_schema are skipped. Run that DDL here as the
 # deploying user (the owner) BEFORE the app restarts, so schema changes land on deployed
@@ -50,12 +57,12 @@ echo "==> 1.5/3 Migrating schema as owner (owner-only DDL the app SP can't run)"
 ENDPOINT_NAME="$ENDPOINT_NAME" APP_NAME="mcp-covasant-partyline" DATABRICKS_CONFIG_PROFILE="$PROFILE" \
   python scripts/migrate_schema.py
 
-echo "==> 2/4 Building ops SPA"
+echo "==> 2/6 Building ops SPA"
 # --include=dev: an ambient NODE_ENV=production (set on some machines) makes npm skip
 # devDependencies, so tsc/vite vanish and the build dies with "tsc is not recognized".
 ( cd covasant-partyline/client && npm install --include=dev && npm run build )
 
-echo "==> 2.5/4 Packaging VS Code extension for download"
+echo "==> 2.5/6 Packaging VS Code extension for download"
 # Build the extension and host it from the SPA's static dir so teammates can install it
 # straight from the app (<app-url>/partyline-extension-latest.vsix). Must run AFTER the
 # SPA build — vite empties client/dist on build, which would otherwise wipe the .vsix.
@@ -81,7 +88,7 @@ cp "$EXT_VSIX" "covasant-partyline/client/dist/$(basename "$EXT_VSIX")"
 cp "$EXT_VSIX" covasant-partyline/client/dist/partyline-extension-latest.vsix
 echo "    hosted extension v${EXT_VER} -> /partyline-extension-latest.vsix"
 
-echo "==> 2.7/4 Packaging Python client wheel + install scripts for download"
+echo "==> 2.7/6 Packaging Python client wheel + install scripts for download"
 # Build the client wheel straight into the served dir. --no-deps: only our wheel (deps are
 # resolved from PyPI at install time). A manifest file lets install.sh fetch the current
 # versioned wheel (pip can't install a non-versioned '*-latest.whl' name).
@@ -91,7 +98,7 @@ basename "$CLIENT_WHL" > covasant-partyline/client/dist/partyline-client-latest.
 cp install.sh install.ps1 covasant-partyline/client/dist/
 echo "    hosted client wheel $(basename "$CLIENT_WHL") + install.sh/install.ps1"
 
-echo "==> 2.8/4 Publishing partyline skills for agents to fetch"
+echo "==> 2.8/6 Publishing partyline skills for agents to fetch"
 # Snapshot every plugin skill's canonical markdown into app/skills/<name>.md, where the
 # /skills/<name>.md route reads it. The dir is gitignored and force-synced via
 # databricks.yml sync.include (the same proven pattern as __version__.py — do NOT drop
@@ -115,14 +122,38 @@ echo "==> 3/6 Provisioning example-job service principal (before bundle deploy)"
 SP_APP_ID="$(DATABRICKS_CONFIG_PROFILE="$PROFILE" python scripts/provision_partyline_sp.py | tail -1)"
 echo "    example job SP applicationId=${SP_APP_ID}"
 
+echo "==> 3.5/6 Provisioning Partyline cost attribution"
+# Creates/updates the account-level serverless budget policy, grants USE to the app/job
+# principals, and tags the Lakebase project. The policy id is the script's last stdout
+# line. On a first-ever deploy the app SP does not exist yet, so step 4.5 reruns this
+# idempotently after the bundle creates the app and before the restart.
+POLICY_ID="$(DATABRICKS_CONFIG_PROFILE="$PROFILE" APP_NAME="mcp-covasant-partyline" \
+  PARTYLINE_SP_APP_ID="$SP_APP_ID" ENDPOINT_NAME="$ENDPOINT_NAME" \
+  python scripts/provision_cost_attribution.py | tail -1)"
+echo "    partyline budget policy id=${POLICY_ID}"
+
 echo "==> 4/6 Deploying bundle (target=$TARGET)"
 # Pass the SP applicationId so prod's run_as override resolves to the real SP. In dev the
-# override is absent, so the --var is harmless (the job runs as the deploying user).
+# override is absent, so the --var is harmless (the job runs as the deploying user). The
+# policy var attaches partyline billing tags to the app + both serverless jobs.
 databricks bundle deploy -t "$TARGET" --profile "$PROFILE" \
-  --var="partyline_sp_app_id=${SP_APP_ID}"
+  --var="partyline_sp_app_id=${SP_APP_ID}" \
+  --var="partyline_budget_policy_id=${POLICY_ID}"
+
+echo "==> 4.5/6 Reconciling cost attribution before restart"
+# A first-ever bundle deploy creates the app service principal. Grant its policy USE before
+# the restart so the app's first run can resolve the partyline policy as effective rather
+# than falling back to the workspace default. This is the authoritative post-deploy check:
+# REQUIRE makes a missing/non-effective attachment fail the deploy instead of silently
+# falling back to the workspace default. Idempotent no-op on existing deploys.
+DATABRICKS_CONFIG_PROFILE="$PROFILE" APP_NAME="mcp-covasant-partyline" \
+  PARTYLINE_SP_APP_ID="$SP_APP_ID" ENDPOINT_NAME="$ENDPOINT_NAME" \
+  PARTYLINE_REQUIRE_APP_ATTACHMENT=1 python scripts/provision_cost_attribution.py >/dev/null
 
 echo "==> 5/6 Restarting app"
-databricks bundle run covasant_partyline -t "$TARGET" --profile "$PROFILE"
+# bundle run evaluates the same required variable even though it does not update the resource.
+databricks bundle run covasant_partyline -t "$TARGET" --profile "$PROFILE" \
+  --var="partyline_budget_policy_id=${POLICY_ID}"
 
 echo "==> 6/6 Granting example-job SP CAN_USE on the app"
 # The grant needs the app to exist (steps 4–5 above). Idempotent no-op on reruns.

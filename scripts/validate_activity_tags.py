@@ -9,7 +9,7 @@ partyline.<activity> (messaging/validation/triage/coordination/reporting/mcp)
 via the HTTP middleware -> contextvar -> per-checkout stamp in db.py. Internal
 callers carry fixed names: partyline.notify (LISTEN fan-out),
 partyline.deploy (migrate_schema.py), partyline.retention (retention job).
-Jobs carry `tags: {product: partyline, activity: ...}` in the bundle.
+Jobs carry strict party-prefixed tags `{party_product: partyline, party_activity: ...}` in the bundle.
 
 Legs (all live — connects to Lakebase as the deploying user via the same
 credential path as scripts/migrate_schema.py; needs `databricks` CLI + the
@@ -20,8 +20,8 @@ dev-eastus2 profile):
   POS2  after firing app REST calls across route groups, at least one OTHER
         client backend shows a partyline.<activity> sub-tag — the
         middleware+pool stamping reached the deployed app.
-  POS3  the retention + example jobs carry tags {product: partyline,
-        activity: retention|example} (databricks jobs get).
+  POS3  the retention + example jobs carry tags {party_product: partyline,
+        party_activity: partyline_retention|partyline_example} (databricks jobs get).
   NEG1  no client backend owned by the app SP carries a non-'partyline%'
         application_name — the pre-fix state (untagged conns) is gone.
 
@@ -59,7 +59,7 @@ def skip(name, detail):
 import psycopg  # noqa: E402
 from databricks.sdk import WorkspaceClient  # noqa: E402
 
-w = WorkspaceClient(profile=PROFILE)
+w = WorkspaceClient(profile=PROFILE, product="partyline", product_version="0.0.0")
 ep = w.postgres.get_endpoint(name=ENDPOINT)
 host = ep.status.hosts.host
 me = w.current_user.me().user_name
@@ -133,7 +133,7 @@ if sp:
 # names ("[dev <user>] partyline_retention"), so match by suffix; same-named
 # orphans from earlier states get reported but only the tagged bundle-managed
 # one is required.
-want = {"partyline_retention": "retention", "partyline_example_progress": "example"}
+want = {"partyline_retention": "partyline_retention", "partyline_example_progress": "partyline_example"}
 try:
     tagged, untagged = {}, []
     for job in w.jobs.list():
@@ -141,13 +141,13 @@ try:
         for suffix in want:
             if name and name.endswith(suffix):
                 t = dict(job.settings.tags or {})
-                (tagged.setdefault(suffix, t) if t.get("product") == "partyline"
+                (tagged.setdefault(suffix, t) if t.get("party_product") == "partyline"
                  else untagged.append(name))
 except Exception as e:
-    skip("POS3: jobs carry product/activity tags", f"jobs.list failed: {e}")
+    skip("POS3: jobs carry party_product/party_activity tags", f"jobs.list failed: {e}")
 else:
-    check("POS3: retention + example jobs carry product/activity tags",
-          all(tagged.get(suffix, {}).get("activity") == act for suffix, act in want.items()),
+    check("POS3: retention + example jobs carry party_product/party_activity tags",
+          all(tagged.get(suffix, {}).get("party_activity") == act for suffix, act in want.items()),
           f"tagged={tagged} same-named-untagged={untagged}")
 
 conn.close()

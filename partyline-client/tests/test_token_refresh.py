@@ -10,6 +10,11 @@ its contract: it re-mints from the profile (fresh every call), falls back to a
 static token only when minting is unavailable, and stays tokenless for localhost.
 """
 
+import sys
+
+if sys.version_info < (3, 11):
+    from exceptiongroup import BaseExceptionGroup
+
 from covasant_partyline import channel, cli
 
 
@@ -109,8 +114,6 @@ def test_stream_loop_backs_off_exponentially_and_closes_failed_responses(monkeyp
     import io
     import urllib.error
 
-    import anyio
-
     monkeypatch.delenv("PARTYLINE_TOKEN", raising=False)
     monkeypatch.setattr(cli, "_mint_token", lambda profile: None)  # mint keeps failing
     closed, delays = [], []
@@ -134,7 +137,12 @@ def test_stream_loop_backs_off_exponentially_and_closes_failed_responses(monkeyp
     s._cached = ("stale", 9e12)  # a cached token the server rejected must be dropped
 
     try:
-        anyio.run(channel._subscribe_and_push, s, None)
+        # asyncio.run, not anyio.run: the app-suite session fixture leaves sniffio's
+        # current-library ContextVar set, which makes anyio.run believe a loop is active
+        # even in this sync test. asyncio.run checks for a genuinely running loop.
+        import asyncio
+
+        asyncio.run(channel._subscribe_and_push(s, None))
     except (Stop, BaseExceptionGroup):
         pass
     assert delays == [2.0, 4.0, 8.0, 16.0, 32.0]  # not a fixed 2s spin

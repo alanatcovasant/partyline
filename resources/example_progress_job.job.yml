@@ -10,8 +10,13 @@ resources:
       name: partyline_example_progress
 
       tags:
-        product: partyline
-        activity: example
+        party_product: partyline
+        party_activity: partyline_example
+
+      # Serverless usage policy attachment for billing custom_tags. The job tags above
+      # remain useful metadata, but the budget policy is the tag propagation mechanism
+      # Databricks documents for serverless compute.
+      budget_policy_id: ${var.partyline_budget_policy_id}
 
       # Job-level parameters -> widgets in the notebook. Blank agent_id => derived per run.
       parameters:

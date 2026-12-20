@@ -8,6 +8,10 @@ resources:
       # service principal (schema ownership must be migrated — see scripts/).
       name: "mcp-covasant-partyline"
       description: "Covasant Partyline — inter-agent coordination line (MCP + Lakebase Postgres)"
+      # Explicit Partyline serverless budget policy: without this the app inherits the
+      # workspace-default aura-platform policy and its largest cost line does not attribute
+      # to Partyline in system.billing.usage.custom_tags. deploy.sh feeds the id.
+      budget_policy_id: ${var.partyline_budget_policy_id}
       source_code_path: ../covasant-partyline
       config:
         env:

@@ -35,7 +35,7 @@ def _conninfo(endpoint_name: str) -> tuple[str, dict]:
 
     from databricks.sdk import WorkspaceClient
 
-    w = WorkspaceClient()
+    w = WorkspaceClient(product="partyline", product_version="0.0.0")
     endpoint = w.postgres.get_endpoint(name=endpoint_name)
     host = endpoint.status.hosts.host
     user = w.current_user.me().user_name
