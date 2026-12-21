@@ -43,17 +43,21 @@ The supported targets are:
 5. **Databricks Apps + Lakebase + Databricks Asset Bundle jobs** — preserved with no
    regression for existing deployments.
 
-Every production target runs **exactly one application replica and one uvicorn worker**.
-This is not a tuning preference; it is a correctness invariant while MCP session state and
-the SSE subscriber registry are process-local. Horizontal scaling is explicitly out of
-scope for #116–#120.
+Every production target runs **exactly one application replica receiving traffic and one
+uvicorn worker** in steady state. This is not a tuning preference; it is a correctness
+invariant while MCP Streamable HTTP session state is process-local. The SSE subscriber
+registry is process-local too, but it is not an independent hard scaling blocker: Postgres
+`NOTIFY` already reaches every `LISTEN`ing replica. Treating SSE as the blocker would
+misdiagnose the future scale-out work; MCP session affinity, singleton background work,
+and backpressure semantics are the real constraints. Horizontal scaling is explicitly out
+of scope for #116–#120.
 
 ### Target capability and constraint matrix
 
 | Contract | Docker Compose / OCI | GCP Cloud Run + Cloud SQL | Azure Container Apps + Flexible Server | AWS ECS Fargate + RDS | Databricks Apps + Lakebase |
 |---|---|---|---|---|---|
-| Application replicas | one container; no replica scaling | `--max-instances=1`; production also `--min-instances=1` | `minReplicas=1`, `maxReplicas=1`, single-revision mode | `desiredCount=1`; deployment settings must not overlap two tasks | one app instance; no autoscale |
-| CPU for background tasks | normal container CPU | instance-based billing / `--no-cpu-throttling` required; `min-instances=1` keeps the listener warm | normal container CPU while replica runs | normal Fargate task CPU | normal app process CPU |
+| Application replicas | one container; no replica scaling | manual scaling `--scaling=1` (fixed service-level instance count); revision-level `--min-instances` forbidden; service-level `--min=1`/`--max=1` autoscaling is not exact enough for production | `minReplicas=1`, `maxReplicas=1`, single-revision mode | `desiredCount=1`; deployment settings must not overlap two tasks | one app instance; no autoscale |
+| CPU for background tasks | normal container CPU | instance-based billing / `--no-cpu-throttling` required; manual scaling `--scaling=1` keeps one listener warm | normal container CPU while replica runs | normal Fargate task CPU | normal app process CPU |
 | SSE timeout shape | no platform-imposed timeout unless a proxy adds one | hard per-request maximum 3600 s; set `--timeout=3600`, reconnect before/after expiry | default ingress has a 240 s idle timeout; premium ingress idle timeout is configurable 4–30 min. End-to-end bytes reset it, so the 15 s heartbeat is load-bearing | ALB idle timeout configurable 1–4000 s; set 3600 s initially. Heartbeats keep it idle-alive; there is no ALB total request clock | platform proxy behavior is already tolerated; clients reconnect |
 | Required database path | direct Postgres, normally port 5432 | direct Cloud SQL or Cloud SQL connector/proxy. The proxy is a secure forwarder, not transaction multiplexing, so session state is preserved | direct port 5432. Do not use the built-in PgBouncer port 6432 in its default transaction mode | direct RDS endpoint. Do not use RDS Proxy for this workload | direct Lakebase endpoint |
 | Database auth plug-in | `password` | `gcp-iam` preferred, `password` allowed | `azure-entra` preferred, `password` allowed | `aws-rds-iam` preferred, `password` allowed | `lakebase` |
@@ -80,19 +84,57 @@ validator must prove that behavior rather than infer it from a successful final 
 The implementation issues must encode the invariant in infrastructure, not merely document
 it:
 
-- Cloud Run: `--max-instances=1`; production deployments also use `--min-instances=1` and
-  instance-based billing (`--no-cpu-throttling` / the current equivalent flag).
+- Cloud Run: use manual scaling `--scaling=1`, a fixed service-level instance count.
+  Do not substitute service-level `--min=1`/`--max=1` autoscaling: Cloud Run documents
+  that even a maximum can be exceeded briefly during a traffic spike, and revision-level
+  limits are per revision. Do not set revision-level `--min-instances`: tagged or
+  no-traffic revisions can otherwise stay warm independently. Under manual scaling,
+  revision-level minimum/maximum settings are ignored for traffic-serving revisions,
+  but traffic-tag-only revisions can still start in response to tag traffic.
 - Azure Container Apps: `minReplicas=1`, `maxReplicas=1`, and single-revision mode.
 - ECS/Fargate: `desiredCount=1`. Prefer a brief cutover with `maximumPercent=100` and
-  `minimumHealthyPercent=0` over overlapping two writers/listeners during deployment.
-  Partyline can tolerate seconds of deploy downtime more easily than split-brain MCP/SSE
-  state.
+  `minimumHealthyPercent=0` over overlapping two active generations during deployment.
+  Partyline can tolerate seconds of deploy downtime more easily than ambiguous MCP
+  session ownership or duplicate background work.
 - Docker Compose/Kubernetes-style self-hosting: one pod/container; a Kubernetes manifest
   must use `replicas: 1` and a `Recreate`-style rollout rather than overlapping replicas.
 
 Sticky sessions are not a substitute. An MCP session can span multiple HTTP requests, and
 cookies/affinity do not repair process-local session state after a restart or a missed
 cookie. The only correct scale-out path is the future work described below.
+
+### Revision rollout, drain, and MCP session replacement
+
+The invariant is about concurrent logical serving, not a claim that a managed platform can
+never run two physical processes for a few seconds. Cloud Run starts the new revision
+before moving traffic and lets in-flight requests on the old revision finish; revision-level
+instance limits are per revision. ACA single-revision mode also has a termination window.
+Therefore deployment automation must not use traffic splitting, canaries, or blue/green
+MCP traffic. Exactly one revision receives 100% of new traffic in steady state.
+
+A short drain of old SSE streams is not by itself split-brain for durable coordination
+state: Postgres rows remain authoritative, `NOTIFY` reaches every listener, and the claim
+expiry sweep uses row locking/idempotency. It is still operationally undesirable to let an
+old revision drain for up to the SSE maximum because it continues old-code background work
+and delays security/fix rollout. The contract is:
+
+1. On `SIGTERM`, the app stops accepting new work, closes SSE/MCP streaming responses
+   promptly (target <=5 s), closes LISTEN/pool connections, and exits inside the platform
+   grace period (about 10 s on Cloud Run and 30 s by default on ACA). It must not wait for
+   the natural `PARTYLINE_SSE_MAX_CONNECTION_SECONDS` lifetime.
+2. MCP sessions are disposable. On transport close, missing/expired session, or a
+   session-scoped 4xx, the client bridge reinitializes the MCP session once with a fresh
+   credential before surfacing failure. This is separate from `/api/stream` reconnecting.
+3. The GCP production deploy path shifts 100% of traffic to a healthy new revision, does
+   not leave traffic tags on superseded revisions, and then deletes those no-traffic
+   revisions (or equivalently terminates their instances) rather than leaving long-lived
+   SSE revisions to drain for up to 55 minutes.
+   Rollback redeploys the immutable prior image/config instead of relying on a retained
+   live revision. This deliberately trades slower rollback for one unambiguous serving
+   generation; clients are already required to reconnect and catch up.
+4. Validators must not treat a successful deploy command as proof of this behavior. They
+   must check manual scaling mode/count and observe reconnect/catch-up across a test
+   revision rollout or a forced stream close.
 
 ### CPU and liveness
 
@@ -104,10 +146,11 @@ The app performs work outside individual HTTP requests:
 
 Cloud Run's default request-based billing disables or severely throttles CPU outside
 requests, so it is invalid for this service even though SSE streams are technically
-requests. GCP deployments must use instance-based billing. `min-instances=1` is the
-production default because it preserves timely listener startup, webhook handling, and
-claim-expiry behavior; a dev deployment may relax it only as an explicit cost/latency
-tradeoff.
+requests. GCP deployments must use instance-based billing plus manual scaling
+`--scaling=1` because that pair preserves one continuously running listener for webhook
+handling and claim-expiry behavior. Despite the name, manual scaling is declarative
+configuration applied by the deploy script, not a manual operating step. A dev deployment
+may use autoscaling/scale-to-zero only as an explicit cost/latency tradeoff.
 
 ### SSE is a wake-up, not the durable delivery mechanism
 
@@ -165,7 +208,8 @@ sequenceDiagram
 If horizontal scale ever becomes necessary, it is a separate ADR and migration:
 
 1. externalize or make MCP Streamable HTTP sessions stateless/shared;
-2. run a LISTEN consumer in every replica or replace fan-out with a shared broker;
+2. validate the per-replica LISTEN consumer fan-out and slow-consumer/backpressure
+   semantics (or replace fan-out with a shared broker);
 3. leader-elect singleton background jobs, preferably with a Postgres advisory lock;
 4. prove idempotency of claim-expiry and event fan-out under duplicate execution;
 5. load-test database connection counts and pool sizing.
@@ -351,7 +395,19 @@ Recommended cloud production mode is `oidc,bearer`: OIDC for user/agent identiti
 small number of labeled bearer tokens for automation that cannot perform OIDC. `iap,bearer`
 is acceptable when IAP is the browser edge. Even where EasyAuth or ALB OIDC protects a
 browser path, machine callers should use `oidc` or `bearer` rather than relying on unsigned
-forwarded identity headers.
+forwarded identity headers. Server-side JWT/JWKS validation should use a maintained library
+such as PyJWT's `PyJWKClient` with its crypto extra; do not hand-roll signature validation.
+
+Platform edge authentication is optional defense-in-depth or browser convenience, not the
+portable machine-auth boundary. If Cloud Run IAM, IAP, EasyAuth, or ALB OIDC rejects
+machine callers before the app, labeled bearer automation and HMAC-only GitHub webhooks
+will never reach the application verifier. A deployment that enables such an edge must
+therefore prove one of two shapes: (a) the edge passes the machine/webhook paths through
+to the app's fail-closed verifier, or (b) browser ingress and machine/webhook ingress are
+split deliberately so the latter reaches application bearer/OIDC/HMAC verification while
+no truly unauthenticated application route is exposed. Cloud Run "allow unauthenticated",
+ACA external ingress, or an ALB listener merely means the platform edge accepts traffic;
+application auth remains mandatory for a non-loopback deployment.
 
 There is deliberately no dedicated `aws` client or server bearer type in the MVP. AWS IAM
 credentials are SigV4 request-signing material, not a portable HTTP bearer token. AWS
@@ -407,6 +463,9 @@ such as `PARTYLINE_TRUSTED_PROXY_CIDRS`. If either half is missing, startup fail
 must still receive no trusted identity.
 
 ### Route policy
+
+The table is the application-level policy. An edge may be stricter, but it may not weaken
+these rules, and the edge/machine-pass-through constraint above applies to every route.
 
 | Route surface | Policy |
 |---|---|
@@ -504,8 +563,8 @@ Thus this existing shape continues to work unchanged:
 
 ### Token refresh semantics
 
-One shared stdlib-first resolver must serve the CLI, hooks, `*-pl` launchers, MCP bridge,
-channel, and VSIX. It must:
+One shared stdlib-first resolver must serve the CLI, hooks, every `*-pl` harness launcher
+(including `genie-pl` for Databricks Genie Code CLI), MCP bridge, channel, and VSIX. It must:
 
 - inspect JWT `exp` when present and refresh before expiry;
 - re-run `gcloud`, `az`, `databricks`, or `exec` helpers on reconnect rather than caching a
@@ -642,15 +701,20 @@ automated.
 
 1. **#116 — container + DB seam.** Foundation. It should extend, not replace, the existing
    database-only `docker-compose.yml`. Its PostgreSQL version acceptance should follow this
-   ADR (PG16+ / PG17 parity) rather than hard-coding 16.
+   ADR (PG16+ / PG17 parity) rather than hard-coding 16. It also owns the SIGTERM/fast-stream
+   shutdown behavior needed by managed revision rollouts.
 2. **#117 — server auth.** Can proceed in parallel with #116, but no Internet-exposed
    non-Databricks deployment is acceptable before it lands.
 3. **#118 — client auth.** Can proceed in parallel using the schema in this ADR. The `aws`
    provider mentioned in the original issue framing is intentionally not a first-class MVP
    provider; AWS deployments use server-side `oidc` with client-side `exec` or `bearer`
-   because AWS IAM credentials are not bearer tokens.
-4. **#119 — GCP target.** Depends on #116, #117, and #118. Still needs Alan's external GCP
-   project/billing input and the org-approved edge-auth choice.
+   because AWS IAM credentials are not bearer tokens. This issue also owns the explicit
+   MCP-session reinitialization contract alongside token refresh and SSE catch-up.
+4. **#119 — GCP target.** Depends on #116, #117, and #118. It must implement service-level
+   `--scaling=1` rather than treating autoscaling minimum/maximum instance settings as the
+   correctness boundary, and its rollout path must terminate superseded no-traffic revisions
+   as described above. Still needs Alan's external GCP project/billing input and the
+   org-approved edge-auth/machine-pass-through choice.
 5. **#120 — Azure/AWS targets.** Depends on #116–#118 but can proceed in parallel with
    #119. Its RDS IAM acceptance should distinguish fresh-token correctness (mandatory) from
    short pool lifetime (conservative rotation policy); established RDS IAM sessions are not
@@ -711,6 +775,15 @@ Verified touchpoints at commit `315d398` (plus the current working-branch review
 
 - Cloud Run request timeout maximum and reconnect guidance:
   <https://docs.cloud.google.com/run/docs/configuring/request-timeout>
+- Cloud Run manual scaling and service-level versus revision-level scaling behavior:
+  <https://docs.cloud.google.com/run/docs/configuring/services/manual-scaling>
+  <https://docs.cloud.google.com/run/docs/configuring/min-instances>
+  <https://docs.cloud.google.com/run/docs/configuring/max-instances>
+  <https://docs.cloud.google.com/sdk/gcloud/reference/run/deploy>
+- Cloud Run rollout/drain behavior and revision management:
+  <https://docs.cloud.google.com/run/docs/rollouts-rollbacks-traffic-migration>
+  <https://docs.cloud.google.com/run/docs/managing/revisions>
+  <https://docs.cloud.google.com/run/docs/container-contract>
 - Cloud Run streaming timeout/reconnect behavior:
   <https://docs.cloud.google.com/run/docs/triggering/websockets>
 - Cloud Run background activity and instance-based billing:

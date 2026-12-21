@@ -327,7 +327,8 @@ def validate_adr_content() -> None:
         return
 
     required = {
-        "Cloud Run single-replica guardrail": "--max-instances=1",
+        "Cloud Run manual single-replica guardrail": "--scaling=1",
+        "Cloud Run autoscaling substitution guardrail": "Do not substitute service-level",
         "Cloud Run CPU throttling guardrail": "--no-cpu-throttling",
         "Cloud Run SSE timeout": "3600",
         "Azure PgBouncer guardrail": "PgBouncer",
@@ -341,14 +342,19 @@ def validate_adr_content() -> None:
         "trusted proxy CIDR boundary": "PARTYLINE_TRUSTED_PROXY_CIDRS",
         "SSE heartbeat contract": "PARTYLINE_SSE_HEARTBEAT_SECONDS",
         "SSE maximum connection contract": "PARTYLINE_SSE_MAX_CONNECTION_SECONDS",
+        "Cloud Run revision-drain rollout contract": "deletes those no-traffic revisions",
+        "Cloud Run traffic tag cleanup contract": "traffic tags on superseded revisions",
+        "MCP session replacement contract": "reinitializes the MCP session",
         "Databricks child issue": "#116",
         "server auth child issue": "#117",
         "client auth child issue": "#118",
         "GCP child issue": "#119",
         "Azure/AWS child issue": "#120",
     }
+    flat_text = re.sub(r"\s+", " ", text)
     for label, needle in required.items():
-        check(f"ADR contains {label}", needle in text, needle)
+        flat_needle = re.sub(r"\s+", " ", needle)
+        check(f"ADR contains {label}", flat_needle in flat_text, needle)
 
     diagrams = re.findall(r"```mermaid\s*\n(.*?)```", text, flags=re.DOTALL | re.MULTILINE)
     sequence_count = sum(1 for d in diagrams if d.lstrip().startswith("sequenceDiagram"))
