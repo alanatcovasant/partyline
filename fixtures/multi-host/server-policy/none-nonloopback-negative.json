@@ -1,0 +1,8 @@
+{
+  "name": "unauthenticated mode on non-loopback without local/override",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "none",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false
+}

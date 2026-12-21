@@ -1,0 +1,10 @@
+{
+  "name": "unknown PARTYLINE_DB_AUTH fails fast",
+  "env": {
+    "PARTYLINE_DB_AUTH": "aws",
+    "PGHOST": "db",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline"
+  },
+  "expect_valid": false
+}

@@ -1,0 +1,10 @@
+{
+  "name": "DATABASE_URL and discrete PGHOST are mutually exclusive",
+  "env": {
+    "DATABASE_URL": "postgresql://u:p@db:5432/partyline",
+    "PGHOST": "other-db",
+    "PGUSER": "u",
+    "PGPASSWORD": "p"
+  },
+  "expect_valid": false
+}

@@ -1,0 +1,8 @@
+{
+  "name": "non-Databricks deployment with no explicit auth mode",
+  "env": {
+    "APP_HOST": "0.0.0.0",
+    "PORT": "8080"
+  },
+  "expect_valid": false
+}

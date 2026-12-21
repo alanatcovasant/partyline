@@ -1,0 +1,8 @@
+{
+  "name": "bearer mode without any token source",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false
+}

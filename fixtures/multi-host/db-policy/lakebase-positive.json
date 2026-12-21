@@ -1,0 +1,9 @@
+{
+  "name": "backward-compatible Lakebase resolution from ENDPOINT_NAME",
+  "env": {
+    "ENDPOINT_NAME": "projects/partyline/branches/production/endpoints/primary",
+    "PGHOST": "ep.example.database.azuredatabricks.net",
+    "PGUSER": "runtime@example.com"
+  },
+  "expect_valid": true
+}

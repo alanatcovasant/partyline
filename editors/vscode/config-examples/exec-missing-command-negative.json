@@ -1,0 +1,7 @@
+{
+  "url": "https://partyline.example.com",
+  "agentId": "alan_partyline_devin_1",
+  "auth": {
+    "provider": "exec"
+  }
+}

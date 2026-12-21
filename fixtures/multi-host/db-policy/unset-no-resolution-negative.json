@@ -1,0 +1,9 @@
+{
+  "name": "no auth mode and no backward-compatible resolution signal",
+  "env": {
+    "PGHOST": "db",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline"
+  },
+  "expect_valid": false
+}

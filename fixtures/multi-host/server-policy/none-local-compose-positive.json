@@ -1,0 +1,9 @@
+{
+  "name": "local Compose container with PARTYLINE_LOCAL exception",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "none",
+    "APP_HOST": "0.0.0.0",
+    "PARTYLINE_LOCAL": "true"
+  },
+  "expect_valid": true
+}

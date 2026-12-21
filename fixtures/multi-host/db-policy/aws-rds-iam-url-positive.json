@@ -1,0 +1,8 @@
+{
+  "name": "AWS RDS IAM auth using URL without embedded password",
+  "env": {
+    "PARTYLINE_DB_AUTH": "aws-rds-iam",
+    "DATABASE_URL": "postgresql://partyline_runtime@partyline.cluster-example.us-east-1.rds.amazonaws.com:5432/partyline?sslmode=require"
+  },
+  "expect_valid": true
+}

@@ -1,0 +1,12 @@
+{
+  "name": "transaction-pooler port 6432 is invalid for application runtime",
+  "env": {
+    "PARTYLINE_LOCAL": "true",
+    "PGHOST": "azure-db.example.com",
+    "PGPORT": "6432",
+    "PGDATABASE": "partyline",
+    "PGUSER": "postgres",
+    "PGPASSWORD": "x"
+  },
+  "expect_valid": false
+}

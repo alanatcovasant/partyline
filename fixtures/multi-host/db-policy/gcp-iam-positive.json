@@ -1,0 +1,10 @@
+{
+  "name": "GCP IAM auth without static password material",
+  "env": {
+    "PARTYLINE_DB_AUTH": "gcp-iam",
+    "PGHOST": "127.0.0.1",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline-runtime@example-project.iam"
+  },
+  "expect_valid": true
+}

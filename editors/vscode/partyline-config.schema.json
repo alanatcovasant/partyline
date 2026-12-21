@@ -1,9 +1,13 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
   "title": "Partyline Clone Config",
-  "description": "Per-clone partyline configuration. Lives at .partyline/config.json (untracked). See https://github.com/alanatcovasant/covasant-partyline/issues/1",
+  "description": "Per-clone partyline configuration. Lives at .partyline/config.json (untracked). The optional auth object is the multi-host contract described in docs/adr/2026-12-21-multi-host-portability.md.",
   "type": "object",
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor schema reference. Explicitly allowed because partyline init writes it into generated configs."
+    },
     "url": {
       "type": "string",
       "description": "Partyline server URL (e.g. https://mcp-covasant-partyline-<id>.azure.databricksapps.com)"
@@ -19,7 +23,10 @@
     "databricksProfile": {
       "type": "string",
       "default": "dev-eastus2",
-      "description": "Databricks CLI profile for token acquisition"
+      "description": "Legacy Databricks CLI profile for token acquisition. Kept for backward compatibility; new configs may use auth.profile instead."
+    },
+    "auth": {
+      "$ref": "#/definitions/auth"
     },
     "owner": {
       "type": "string",
@@ -41,5 +48,199 @@
       "description": "Legacy handles/emails that should roll up to the same human owner."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "required": [
+          "url"
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "auth": {
+            "properties": {
+              "provider": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          }
+        },
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "url": {
+                "pattern": "^https?://(localhost|127\\.0\\.0\\.1|\\[::1\\]|::1)([:/]|$)"
+              }
+            }
+          },
+          {
+            "properties": {
+              "auth": {
+                "properties": {
+                  "allowInsecureNonLoopback": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "allowInsecureNonLoopback"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "definitions": {
+    "auth": {
+      "type": "object",
+      "description": "Provider-agnostic client authentication. When omitted, legacy resolution remains: loopback URL -> none; databricksProfile or *.databricksapps.com URL -> databricks.",
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "databricks",
+            "gcloud",
+            "azure",
+            "bearer",
+            "exec",
+            "none"
+          ],
+          "description": "Credential provider. AWS-hosted deployments normally use exec, bearer, or standard OIDC rather than a distinct AWS bearer type."
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Databricks CLI profile for provider=databricks. Overrides legacy top-level databricksProfile when both are present."
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required for provider=gcloud: Cloud Run service URL or IAP audience for the identity token."
+        },
+        "impersonateServiceAccount": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional Google service account to impersonate when minting identity tokens."
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Azure resource identifier for provider=azure. Either resource or scope is required."
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Azure OAuth scope for provider=azure. Either resource or scope is required."
+        },
+        "tokenEnv": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "default": "PARTYLINE_TOKEN",
+          "description": "Environment variable NAME containing a bearer token. Never store the token itself in config."
+        },
+        "tokenFile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to a bearer token file. Re-read on refresh so secret rotation does not require restarting watchers."
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Required for provider=exec: credential-helper argv. The command writes a raw token or JSON containing access_token and optional expiry metadata to stdout."
+        },
+        "allowInsecureNonLoopback": {
+          "type": "boolean",
+          "default": false,
+          "description": "Explicit acknowledgement required before provider=none may target a non-loopback URL."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "gcloud"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "required": [
+              "audience"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "azure"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "resource"
+                ]
+              },
+              {
+                "required": [
+                  "scope"
+                ]
+              }
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "exec"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "required": [
+              "command"
+            ]
+          }
+        }
+      ]
+    }
+  }
 }

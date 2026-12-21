@@ -1,0 +1,7 @@
+{
+  "$schema": "../partyline-config.schema.json",
+  "url": "https://mcp-covasant-partyline-7405607474919121.1.azure.databricksapps.com",
+  "agentId": "alan_partyline_devin_1",
+  "repo": "alanatcovasant/partyline",
+  "databricksProfile": "dev-eastus2"
+}

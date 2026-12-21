@@ -1,0 +1,10 @@
+{
+  "name": "bearer token env and file sources are mutually exclusive",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78",
+    "PARTYLINE_BEARER_TOKENS_FILE": "/run/secrets/partyline-bearers",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false
+}

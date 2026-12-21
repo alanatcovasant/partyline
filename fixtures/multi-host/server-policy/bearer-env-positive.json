@@ -1,0 +1,9 @@
+{
+  "name": "bearer mode with labeled environment tokens",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78,ci:ij90kl12mn34op56",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": true
+}
