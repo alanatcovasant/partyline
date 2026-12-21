@@ -1,0 +1,12 @@
+{
+  "name": "documented non-database-domain Lakebase pooled hostname shape is also invalid",
+  "env": {
+    "ENDPOINT_NAME": "projects/partyline/branches/production/endpoints/primary",
+    "PGHOST": "ep-example-pooler.eastus2.azure.databricks.com",
+    "PGUSER": "runtime@example.com"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "read_write_pooled_host"
+  ]
+}

@@ -1,0 +1,8 @@
+{
+  "url": "https://partyline.example.com/?beta=1",
+  "agentId": "alan_partyline_devin_1",
+  "auth": {
+    "provider": "bearer",
+    "tokenEnv": "PARTYLINE_TOKEN"
+  }
+}

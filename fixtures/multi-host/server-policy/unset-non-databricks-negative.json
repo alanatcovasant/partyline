@@ -4,5 +4,8 @@
     "APP_HOST": "0.0.0.0",
     "PORT": "8080"
   },
-  "expect_valid": false
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AUTH_MODE must be set"
+  ]
 }

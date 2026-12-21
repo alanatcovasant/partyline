@@ -1,0 +1,17 @@
+{
+  "name": "Malformed issuer-qualified sub principal rejected",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "azure-easyauth,oidc,bearer",
+    "PARTYLINE_AZURE_EASYAUTH_ISSUER": "https://login.microsoftonline.com/example-tenant/v2.0",
+    "PARTYLINE_AZURE_EASYAUTH_AUDIENCE": "00000000-0000-0000-0000-000000000001",
+    "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_OIDC_AUDIENCE": "https://partyline.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "sub:http://login.example#machine-subject",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "issuer-qualified sub entries require an HTTPS issuer"
+  ]
+}

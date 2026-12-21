@@ -1,0 +1,15 @@
+{
+  "user": {},
+  "clone": {
+    "url": "http://partyline.internal",
+    "auth": {
+      "provider": "bearer",
+      "tokenEnv": "PARTYLINE_TOKEN"
+    }
+  },
+  "urlExplicit": true,
+  "expect_valid": false,
+  "expect_errors": [
+    "credentialed non-loopback client access requires https or explicit allowCleartext"
+  ]
+}

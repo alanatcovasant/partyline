@@ -1,0 +1,15 @@
+{
+  "name": "whitespace-only PARTYLINE_DB_AUTH is a startup error, not silent inference",
+  "env": {
+    "PARTYLINE_DB_AUTH": "   ",
+    "PARTYLINE_LOCAL": "true",
+    "PGHOST": "localhost",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "local-password"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_DB_AUTH is set but empty"
+  ]
+}

@@ -5,5 +5,8 @@
     "PGDATABASE": "partyline",
     "PGUSER": "partyline"
   },
-  "expect_valid": false
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_DB_AUTH cannot be resolved"
+  ]
 }

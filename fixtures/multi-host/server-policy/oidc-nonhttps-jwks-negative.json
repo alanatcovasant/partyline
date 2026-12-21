@@ -1,0 +1,15 @@
+{
+  "name": "explicit OIDC JWKS URL must be HTTPS",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_OIDC_AUDIENCE": "https://partyline.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "PARTYLINE_OIDC_JWKS_URL": "http://issuer.example.com/jwks.json",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_OIDC_JWKS_URL must be an HTTPS URL"
+  ]
+}

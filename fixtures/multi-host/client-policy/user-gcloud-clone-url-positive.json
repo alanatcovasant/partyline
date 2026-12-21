@@ -1,0 +1,13 @@
+{
+  "user": {
+    "auth": {
+      "provider": "gcloud",
+      "audience": "123456789012-example.apps.googleusercontent.com"
+    }
+  },
+  "clone": {
+    "url": "https://partyline-example-uc.a.run.app"
+  },
+  "urlExplicit": true,
+  "expect_valid": true
+}

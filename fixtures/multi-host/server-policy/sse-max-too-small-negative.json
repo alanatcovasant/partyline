@@ -1,0 +1,15 @@
+{
+  "name": "SSE maximum connection below the minimum is invalid",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_OIDC_AUDIENCE": "https://partyline.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "PARTYLINE_SSE_MAX_CONNECTION_SECONDS": "20",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "must be between 30 and 3600"
+  ]
+}

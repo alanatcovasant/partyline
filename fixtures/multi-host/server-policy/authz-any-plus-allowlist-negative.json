@@ -1,0 +1,15 @@
+{
+  "name": "allow-any acknowledgement cannot be combined with narrowing allowlists",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_OIDC_AUDIENCE": "https://partyline.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "PARTYLINE_AUTHZ_ALLOW_ANY_VERIFIED": "true",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "cannot be combined"
+  ]
+}

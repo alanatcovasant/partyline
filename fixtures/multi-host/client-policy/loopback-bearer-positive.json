@@ -1,0 +1,12 @@
+{
+  "user": {},
+  "clone": {
+    "url": "http://localhost:8000",
+    "auth": {
+      "provider": "bearer",
+      "tokenEnv": "PARTYLINE_TOKEN"
+    }
+  },
+  "urlExplicit": true,
+  "expect_valid": true
+}

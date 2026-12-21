@@ -1,0 +1,10 @@
+{
+  "name": "DATABASE_URL rejects duplicate sslmode query parameters",
+  "env": {
+    "DATABASE_URL": "postgresql://user:secret@db.example.com/partyline?sslmode=require&sslmode=verify-full"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "duplicate sslmode"
+  ]
+}

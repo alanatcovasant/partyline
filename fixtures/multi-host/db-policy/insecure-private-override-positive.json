@@ -1,0 +1,13 @@
+{
+  "name": "cleartext private-network PostgreSQL requires and accepts an explicit override",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db.internal",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret",
+    "PGSSLMODE": "disable",
+    "PARTYLINE_DB_ALLOW_INSECURE_NONLOOPBACK": "true"
+  },
+  "expect_valid": true
+}

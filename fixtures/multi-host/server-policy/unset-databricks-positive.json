@@ -1,8 +1,0 @@
-{
-  "name": "legacy Databricks deployment with no explicit mode",
-  "env": {
-    "DATABRICKS_APP_PORT": "8000",
-    "APP_HOST": "0.0.0.0"
-  },
-  "expect_valid": true
-}

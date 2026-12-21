@@ -1,0 +1,15 @@
+{
+  "name": "SSE heartbeat above the proxy-safe maximum is invalid",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_OIDC_AUDIENCE": "https://partyline.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "PARTYLINE_SSE_HEARTBEAT_SECONDS": "31",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "must be between 1 and 30"
+  ]
+}

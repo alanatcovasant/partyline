@@ -1,0 +1,12 @@
+{
+  "name": "bearer mode with a valid mounted token file",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS_FILE": "/run/secrets/partyline-bearers",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": true,
+  "files": {
+    "/run/secrets/partyline-bearers": "# automation tokens\nautomation:ab12cd34ef56gh78\nci:ij90kl12mn34op56\n"
+  }
+}

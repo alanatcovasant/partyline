@@ -5,5 +5,8 @@
     "PARTYLINE_BEARER_TOKENS": "one:ab12cd34ef56gh78,two:ab12cd34ef56gh78",
     "APP_HOST": "0.0.0.0"
   },
-  "expect_valid": false
+  "expect_valid": false,
+  "expect_errors": [
+    "duplicate bearer token value"
+  ]
 }

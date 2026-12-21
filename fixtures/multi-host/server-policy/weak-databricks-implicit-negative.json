@@ -1,0 +1,11 @@
+{
+  "name": "a single Databricks-like variable is not strong runtime evidence",
+  "env": {
+    "DATABRICKS_APP_PORT": "8000",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AUTH_MODE must be set"
+  ]
+}

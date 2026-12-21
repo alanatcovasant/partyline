@@ -1,0 +1,10 @@
+{
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "DATABASE_URL": "postgresql://partyline:secret@db.example.com:5432/partyline?sslmode="
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "sslmode must not be empty"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "user": {},
+  "clone": {
+    "url": "https://mcp-covasant-partyline-123.1.azure.databricksapps.com",
+    "databricksProfile": "dev-eastus2"
+  },
+  "urlExplicit": true,
+  "expect_valid": true
+}

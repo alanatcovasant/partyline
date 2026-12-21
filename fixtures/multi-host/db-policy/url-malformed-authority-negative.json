@@ -1,0 +1,11 @@
+{
+  "name": "malformed DATABASE_URL authority is a validation error rather than a crash",
+  "env": {
+    "DATABASE_URL": "postgresql://user:secret@[bad-host/db",
+    "PGPASSWORD": "secret"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "DATABASE_URL is malformed"
+  ]
+}

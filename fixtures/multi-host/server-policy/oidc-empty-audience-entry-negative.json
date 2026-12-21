@@ -1,0 +1,14 @@
+{
+  "name": "OIDC audience list rejects empty comma entries",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "https://issuer.example.com",
+    "PARTYLINE_OIDC_AUDIENCE": "partyline,,other",
+    "PARTYLINE_AUTHZ_ALLOW_ANY_VERIFIED": "true",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_OIDC_AUDIENCE must not contain empty entries"
+  ]
+}

@@ -1,0 +1,10 @@
+{
+  "url": "http://partyline.internal.example.com",
+  "agentId": "alan_partyline_devin_1",
+  "auth": {
+    "provider": "exec",
+    "command": [
+      "/usr/local/bin/partyline-credential-helper"
+    ]
+  }
+}

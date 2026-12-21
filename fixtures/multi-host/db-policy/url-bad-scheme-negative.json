@@ -1,0 +1,11 @@
+{
+  "name": "DATABASE_URL scheme must be PostgreSQL",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "DATABASE_URL": "mysql://u:p@db:3306/partyline"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "must use postgres:// or postgresql://"
+  ]
+}

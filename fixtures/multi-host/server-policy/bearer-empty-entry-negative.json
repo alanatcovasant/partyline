@@ -1,0 +1,11 @@
+{
+  "name": "empty comma entries in bearer token configuration are invalid",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "alpha:abcdefghijklmnopqrstuvwxyz012345,,beta:abcdefghijklmnopqrstuvwxyz012346"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_BEARER_TOKENS must not contain empty entries"
+  ]
+}

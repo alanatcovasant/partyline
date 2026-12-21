@@ -1,0 +1,15 @@
+{
+  "name": "PARTYLINE_AUTO_MIGRATE must be boolean",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret",
+    "PARTYLINE_AUTO_MIGRATE": "sometimes"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AUTO_MIGRATE must be a boolean"
+  ]
+}

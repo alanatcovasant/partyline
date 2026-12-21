@@ -1,0 +1,16 @@
+{
+  "name": "DB insecure-transport override must be boolean",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret",
+    "PGSSLMODE": "disable",
+    "PARTYLINE_DB_ALLOW_INSECURE_NONLOOPBACK": "maybe"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_DB_ALLOW_INSECURE_NONLOOPBACK must be a boolean"
+  ]
+}

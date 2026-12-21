@@ -1,0 +1,11 @@
+{
+  "name": "Azure EasyAuth signed ID-token mode with exact principal authorization",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "azure-easyauth",
+    "PARTYLINE_AZURE_EASYAUTH_ISSUER": "https://login.microsoftonline.com/example-tenant/v2.0",
+    "PARTYLINE_AZURE_EASYAUTH_AUDIENCE": "00000000-0000-0000-0000-000000000001",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": true
+}

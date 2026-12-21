@@ -1,0 +1,13 @@
+{
+  "owner": "alan",
+  "url": "https://mcp-covasant-partyline-7405607474919121.1.azure.databricksapps.com",
+  "profile": "dev-eastus2",
+  "host": "https://adb-7405607474919121.1.azuredatabricks.net",
+  "email": "alan.dennis@covasant.com",
+  "displayName": "Alan Dennis",
+  "ownerAliases": [
+    "alanatcovasant"
+  ],
+  "metewrightUrl": "http://100.119.119.34:8780",
+  "metewrightTokenEnv": "METEWRIGHT_TOKEN"
+}

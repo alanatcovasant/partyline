@@ -1,0 +1,15 @@
+{
+  "name": "PGPORT must be in TCP port range",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db",
+    "PGPORT": "70000",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PGPORT must be between 1 and 65535"
+  ]
+}

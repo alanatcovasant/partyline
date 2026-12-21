@@ -1,0 +1,11 @@
+{
+  "name": "Azure Entra database auth over verified TLS",
+  "env": {
+    "PARTYLINE_DB_AUTH": "azure-entra",
+    "PGHOST": "partyline.postgres.database.azure.com",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline-runtime@example.com",
+    "PGSSLMODE": "verify-full"
+  },
+  "expect_valid": true
+}

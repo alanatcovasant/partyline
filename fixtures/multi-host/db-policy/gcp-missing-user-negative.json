@@ -1,9 +1,0 @@
-{
-  "name": "GCP IAM mode requires a database user",
-  "env": {
-    "PARTYLINE_DB_AUTH": "gcp-iam",
-    "PGHOST": "127.0.0.1",
-    "PGDATABASE": "partyline"
-  },
-  "expect_valid": false
-}

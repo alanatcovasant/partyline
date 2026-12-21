@@ -1,0 +1,12 @@
+{
+  "name": "duplicate auth modes fail closed",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer,bearer",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "duplicate PARTYLINE_AUTH_MODE entries"
+  ]
+}

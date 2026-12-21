@@ -4,7 +4,7 @@
   "repo": "alanatcovasant/partyline",
   "auth": {
     "provider": "gcloud",
-    "audience": "https://partyline-example-uc.a.run.app",
+    "audience": "123456789012-example.apps.googleusercontent.com",
     "impersonateServiceAccount": "partyline-agent@example-project.iam.gserviceaccount.com"
   }
 }

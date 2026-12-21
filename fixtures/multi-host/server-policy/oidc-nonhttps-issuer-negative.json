@@ -1,0 +1,14 @@
+{
+  "name": "OIDC issuer must be HTTPS",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "http://issuer.example.com",
+    "PARTYLINE_OIDC_AUDIENCE": "partyline",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_OIDC_ISSUER must be an HTTPS URL"
+  ]
+}

@@ -3,7 +3,11 @@
   "env": {
     "PARTYLINE_AUTH_MODE": "oidc",
     "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
     "APP_HOST": "0.0.0.0"
   },
-  "expect_valid": false
+  "expect_valid": false,
+  "expect_errors": [
+    "oidc requires PARTYLINE_OIDC_AUDIENCE"
+  ]
 }

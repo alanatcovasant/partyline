@@ -1,0 +1,13 @@
+{
+  "name": "boolean startup settings reject non-boolean strings",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78",
+    "PARTYLINE_ALLOW_UNAUTHENTICATED": "maybe",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_ALLOW_UNAUTHENTICATED must be a boolean"
+  ]
+}

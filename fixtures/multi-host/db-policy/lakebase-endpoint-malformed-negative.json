@@ -1,0 +1,13 @@
+{
+  "name": "Lakebase endpoint resource name must be fully qualified",
+  "env": {
+    "PARTYLINE_DB_AUTH": "lakebase",
+    "ENDPOINT_NAME": "partyline",
+    "PGHOST": "ep.example.database.azuredatabricks.net",
+    "PGUSER": "runtime@example.com"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "ENDPOINT_NAME must be projects/"
+  ]
+}

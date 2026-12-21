@@ -1,0 +1,12 @@
+{
+  "name": "Lakebase transaction-mode pooled host is invalid for application runtime",
+  "env": {
+    "ENDPOINT_NAME": "projects/partyline/branches/production/endpoints/primary",
+    "PGHOST": "ep-example-pooler.database.eastus2.azuredatabricks.net",
+    "PGUSER": "runtime@example.com"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "read_write_pooled_host"
+  ]
+}

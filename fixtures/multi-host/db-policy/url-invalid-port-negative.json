@@ -1,0 +1,11 @@
+{
+  "name": "DATABASE_URL port must parse as a TCP port",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "DATABASE_URL": "postgresql://u:p@db:notaport/partyline"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "DATABASE_URL has an invalid port"
+  ]
+}

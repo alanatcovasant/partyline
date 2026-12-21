@@ -1,0 +1,13 @@
+{
+  "name": "PGDATABASE is required outside Lakebase without DATABASE_URL",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PGDATABASE is required"
+  ]
+}

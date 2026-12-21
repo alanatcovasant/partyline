@@ -1,0 +1,16 @@
+{
+  "user": {},
+  "clone": {
+    "url": "https://partyline.internal",
+    "auth": {
+      "provider": "bearer",
+      "tokenEnv": "PARTYLINE_TOKEN",
+      "tokenFile": "secrets/token"
+    }
+  },
+  "urlExplicit": true,
+  "expect_valid": false,
+  "expect_errors": [
+    "tokenEnv and tokenFile are mutually exclusive"
+  ]
+}

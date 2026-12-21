@@ -4,5 +4,8 @@
     "PARTYLINE_AUTH_MODE": "none",
     "APP_HOST": "0.0.0.0"
   },
-  "expect_valid": false
+  "expect_valid": false,
+  "expect_errors": [
+    "none on a non-loopback bind"
+  ]
 }

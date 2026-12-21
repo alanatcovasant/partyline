@@ -1,0 +1,11 @@
+{
+  "name": "GCP IAM auth through a local Cloud SQL connector/proxy endpoint",
+  "env": {
+    "PARTYLINE_DB_AUTH": "gcp-iam",
+    "PGHOST": "127.0.0.1",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline-runtime@example-project.iam",
+    "PGSSLMODE": "disable"
+  },
+  "expect_valid": true
+}

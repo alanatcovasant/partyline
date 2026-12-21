@@ -1,0 +1,11 @@
+{
+  "name": "DATABASE_URL must carry the canonical database user",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "DATABASE_URL": "postgresql://db.example.com:5432/partyline"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "DATABASE_URL must include a user"
+  ]
+}

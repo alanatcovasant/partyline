@@ -1,5 +1,5 @@
 {
-  "name": "transaction-pooler port 6432 is invalid for application runtime",
+  "name": "port 6432 is intentionally prohibited as a conservative transaction-pooler guardrail",
   "env": {
     "PARTYLINE_LOCAL": "true",
     "PGHOST": "azure-db.example.com",
@@ -8,5 +8,8 @@
     "PGUSER": "postgres",
     "PGPASSWORD": "x"
   },
-  "expect_valid": false
+  "expect_valid": false,
+  "expect_errors": [
+    "port 6432 is prohibited"
+  ]
 }
