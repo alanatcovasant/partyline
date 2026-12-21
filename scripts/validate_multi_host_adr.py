@@ -966,6 +966,7 @@ def validate_adr_content() -> None:
         "migration compatibility isolation": "isolated copy/restored database",
         "OIDC discovery issuer validation": "discovered metadata's",
         "webhook disabled fail-closed contract": "returns 404",
+        "webhook bounded-payload contract": "25 MiB",
         "explicit update-mask deployment rule": "update mask",
         "ALB header expiry contract": "header `exp`",
         "IAP programmatic audience contract": "programmatic_clients",

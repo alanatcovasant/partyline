@@ -690,7 +690,7 @@ these rules.
 | Route surface | Policy |
 |---|---|
 | `/api/health` | unauthenticated minimal liveness/readiness response containing at most `status`, `db_configured`, `version`, `git_commit`, and `build_timestamp`; no env dump, secrets, internal hostnames, dependency errors, or build host |
-| `/api/webhooks/github` | disabled when `GITHUB_WEBHOOK_SECRET` is absent: the route returns 404 rather than accepting unverified traffic. When the secret is configured, HMAC `X-Hub-Signature-256` is mandatory: compute hex HMAC-SHA256 over the exact raw request body and compare in constant time; missing/bad HMAC -> 401. An empty configured secret is a startup error. |
+| `/api/webhooks/github` | disabled when `GITHUB_WEBHOOK_SECRET` is absent: the route returns 404 rather than accepting unverified traffic. When the secret is configured, HMAC `X-Hub-Signature-256` is mandatory: compute hex HMAC-SHA256 over the exact raw request body and compare in constant time; missing/bad HMAC -> 401. An empty configured secret is a startup error. GitHub documents a 25 MB webhook payload cap and does not deliver larger events; the application or its ingress must enforce a bounded body read no larger than 25 MiB and return 413 beyond it rather than buffering unbounded attacker-controlled bodies. Authenticated pull/scheduled synchronization is the repair path for events GitHub never delivers. |
 | `/api/*` except health/webhook | authenticated and authorized by active mode |
 | `/mcp` | authenticated and authorized by active mode |
 | `/skills/*`, client wheel/installers, VSIX | authenticated and authorized by active mode, matching current Databricks behavior |
