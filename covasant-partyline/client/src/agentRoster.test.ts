@@ -1,5 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { splitRoster } from "./agentRoster";
+import {
+  countWorkStatuses,
+  filterByWorkStatus,
+  splitRoster,
+  workStatusIssueHref,
+} from "./agentRoster";
 
 const a = (agent_id: string, status?: string) => ({ agent_id, status });
 
@@ -31,5 +36,42 @@ describe("splitRoster", () => {
     const input = [a("s", "stale"), a("l", "live")];
     splitRoster(input);
     expect(input.map((x) => x.agent_id)).toEqual(["s", "l"]);
+  });
+});
+
+describe("work-status roster helpers", () => {
+  const rows = [
+    { agent_id: "free", work_status: "available" },
+    { agent_id: "working", work_status: "busy" },
+    { agent_id: "stuck", work_status: "blocked" },
+    { agent_id: "out", work_status: "away" },
+    { agent_id: "silent", work_status: null },
+  ];
+
+  it("counts declared work states and undeclared rows separately", () => {
+    expect(countWorkStatuses(rows)).toEqual({
+      available: 1,
+      busy: 1,
+      blocked: 1,
+      away: 1,
+      undeclared: 1,
+    });
+  });
+
+  it("filters quick-pill cohorts without hiding rows for All", () => {
+    expect(filterByWorkStatus(rows, "all")).toHaveLength(5);
+    expect(filterByWorkStatus(rows, "available").map((x) => x.agent_id)).toEqual(["free"]);
+    expect(filterByWorkStatus(rows, "busy").map((x) => x.agent_id)).toEqual(["working"]);
+    expect(filterByWorkStatus(rows, "blocked").map((x) => x.agent_id)).toEqual(["stuck"]);
+  });
+
+  it("builds GitHub links for issue-shaped work-status refs", () => {
+    expect(workStatusIssueHref("alanatcovasant/partyline#121"))
+      .toBe("https://github.com/alanatcovasant/partyline/issues/121");
+    expect(workStatusIssueHref("issue:alanatcovasant/partyline#121"))
+      .toBe("https://github.com/alanatcovasant/partyline/issues/121");
+    expect(workStatusIssueHref("https://example.invalid/x")).toBe("https://example.invalid/x");
+    expect(workStatusIssueHref("not an issue ref")).toBeNull();
+    expect(workStatusIssueHref(null)).toBeNull();
   });
 });

@@ -146,6 +146,8 @@ def command(args):
         body = {"agent_id": agent, "issue_ref": args.issue}
         if args.closed_upstream:
             body["gh_state"] = "closed"
+        if args.keep_status:
+            body["keep_status"] = True
         res = cli._request("POST", args.url, "/api/queue/release", body)
         _out(res)
         if args.github or _gh_env():
@@ -214,6 +216,8 @@ def add_parser(sub):
                    help="You verified the issue is CLOSED on GitHub; mark the mirror closed so it stays out")
     p.add_argument("--note")
     p.add_argument("--github", action="store_true")
+    p.add_argument("--keep-status", action="store_true",
+                   help="Do not auto-mark the agent available when this was the last active work claim")
     p.add_argument("--agent-id")
     for p in wa.choices.values():
         p.set_defaults(func=command)
