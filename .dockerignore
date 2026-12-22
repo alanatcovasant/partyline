@@ -1,0 +1,30 @@
+# Keep the build context small and free of local state. The Dockerfile reads only:
+# covasant-partyline/, editors/vscode/, partyline-client/, partyline-plugin/skills/, install.sh, install.ps1.
+**/.git
+**/.venv
+**/.env
+**/.env.*
+**/__pycache__
+**/*.pyc
+**/.pytest_cache
+**/.ruff_cache
+**/.mypy_cache
+**/node_modules
+**/dist
+**/*.vsix
+**/*.whl
+covasant-partyline/app/__version__.py
+covasant-partyline/app/skills
+tests
+fixtures
+docs
+notebooks
+resources
+scripts
+src
+dist
+partyline-channel.mcp.json
+partyline.mcp.json
+databricks.yml
+deploy.sh
+docker-compose.yml
