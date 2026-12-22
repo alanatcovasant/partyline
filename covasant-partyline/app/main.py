@@ -36,7 +36,7 @@ from starlette.responses import Response
 from starlette.staticfiles import StaticFiles
 
 from . import __build_timestamp__, __git_commit__, __version__, db
-from .config import settings
+from .config import ConfigInvalid, ConfigMissing, settings, validate_startup
 from .mcp_server import mcp
 from .notify import hub
 from .rest import router as rest_router
@@ -146,6 +146,17 @@ async def lifespan(_: FastAPI):
                 )
             except Exception:
                 log.exception("Telemetry initialization failed; continuing without OTEL")
+
+        # Explicit configuration errors fail startup (ADR Decision 3: no silent fallback).
+        # "Nothing selected yet" keeps the health/UI path so a Databricks Lakebase binding
+        # can still inject PG* after start; the self-heal loop below picks it up.
+        try:
+            log.info("Database credential provider: %s", validate_startup())
+        except ConfigMissing as exc:
+            log.warning("Database not selected yet: %s", exc)
+        except ConfigInvalid:
+            log.exception("Invalid server configuration; refusing to start")
+            raise
 
         heal_task: asyncio.Task | None = None
         if settings.db_configured:
