@@ -1,0 +1,9 @@
+# Migration statements applied to production before the expand/contract gate (#129) existed.
+# Each line is an exact, whitespace-normalised statement from covasant-partyline/app/db.py _MIGRATIONS.
+# They are accepted as-is. Adding a line here is a decision: it must be reviewed.
+#
+# 2026-08-01 claim semantics: the claims key moved from (repo, branch, resource_path) to resource_path alone.
+# Dropping the old unique index changes the key old revisions upsert against. It has already run everywhere,
+# so the gate accepts it as history. Any new migration of this kind needs an in-file "-- contract:" marker
+# and a multi-release sequence.
+DROP INDEX IF EXISTS ux_claims_key
