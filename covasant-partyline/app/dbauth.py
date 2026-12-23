@@ -220,6 +220,6 @@ def login_password() -> str:
     mode = settings.db_auth
     if mode == "password":
         return password_connect_kwargs()["password"]
-    if mode == "lakebase":
-        return mint_lakebase_token()
+    if mode in ("lakebase", "gcp-iam"):
+        return mint_database_credential()
     raise RuntimeError(f"no credential provider for PARTYLINE_DB_AUTH={mode!r}")

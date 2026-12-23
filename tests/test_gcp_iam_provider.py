@@ -176,3 +176,11 @@ def test_connection_and_listener_share_the_dispatcher():
 
     assert db._mint_token is dbauth.mint_database_credential
     assert notify._mint_token is dbauth.mint_database_credential
+
+
+def test_login_password_under_gcp_iam_is_the_minted_token(gcp_env):
+    # The retention job reads its login password through login_password(); it must get the
+    # GCP token under gcp-iam, not a Lakebase mint or a password.
+    _use_creds(gcp_env, FakeCreds(tokens=["tok-login"], expiries=[_in(3600)]))
+    gcp_env.setattr(dbauth, "mint_lakebase_token", lambda: pytest.fail("lakebase used under gcp-iam"))
+    assert dbauth.login_password() == "tok-login"
