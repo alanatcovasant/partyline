@@ -13,6 +13,11 @@ password = a freshly minted Lakebase database credential. The run-as identity mu
 have access to the `partyline` schema (the project owner does).
 
 Set PARTYLINE_PG_CONNINFO to bypass the SDK entirely (local testing).
+
+Set PARTYLINE_DB_AUTH (password, lakebase or gcp-iam) to use the service's own connection
+settings (PGHOST, PGUSER, PGDATABASE, ...) and credential provider (app/dbauth.py). This is
+how the Cloud Run retention job runs (#127). It needs the app package importable, so run it
+from the app image or with the app on PYTHONPATH. Explicit selection only, never inferred.
 """
 
 import argparse
@@ -20,11 +25,51 @@ import logging
 import os
 
 import psycopg
+from psycopg import sql
 
 logger = logging.getLogger(__name__)
 
 DEFAULT_ENDPOINT = "projects/partyline/branches/production/endpoints/primary"
 SCHEMA = "partyline"  # must match APP_SCHEMA in the app (app/db.py)
+APPLICATION_NAME = "partyline.retention"
+
+
+def _seam_conninfo() -> tuple[str, dict]:
+    """Connection settings and login password from the service's credential seam (#127)."""
+    from app import dbauth  # the same provider the service uses
+    from app.config import resolve_db_auth, validate_postgres
+
+    env = os.environ
+    validate_postgres(env, resolve_db_auth(env))
+    conninfo = (
+        f"host={env['PGHOST']} port={env.get('PGPORT') or '5432'} "
+        f"dbname={env['PGDATABASE']} user={env['PGUSER']} "
+        f"sslmode={env.get('PGSSLMODE') or 'require'} connect_timeout=10 "
+        f"application_name={APPLICATION_NAME}"
+    )
+    return conninfo, {"password": dbauth.login_password()}
+
+
+def _shared_columns(cur) -> list[str]:
+    """Columns to archive, named explicitly.
+
+    A positional ``SELECT *`` copy would silently mis-map values if the two tables ever
+    diverged in column order. So the archive is written by name, and the job refuses to run
+    when the archive lacks a live column.
+    """
+    cur.execute(
+        "SELECT table_name, column_name FROM information_schema.columns "
+        "WHERE table_schema = %s AND table_name IN ('messages', 'messages_archive')",
+        (SCHEMA,),
+    )
+    live: set[str] = set()
+    archive: set[str] = set()
+    for table, column in cur.fetchall():
+        (live if table == "messages" else archive).add(column)
+    missing = sorted(live - archive)
+    if missing:
+        raise RuntimeError(f"{SCHEMA}.messages_archive is missing columns {missing}; refusing to archive")
+    return sorted(live & archive)
 
 
 def _conninfo(endpoint_name: str) -> tuple[str, dict]:
@@ -32,6 +77,9 @@ def _conninfo(endpoint_name: str) -> tuple[str, dict]:
     override = os.environ.get("PARTYLINE_PG_CONNINFO")
     if override:
         return override, {}
+
+    if os.environ.get("PARTYLINE_DB_AUTH"):
+        return _seam_conninfo()
 
     from databricks.sdk import WorkspaceClient
 
@@ -70,6 +118,8 @@ def main():
     conninfo, kwargs = _conninfo(args.endpoint_name)
     with psycopg.connect(conninfo, **kwargs) as conn:
         with conn.cursor() as cur:
+            cur.execute("SHOW application_name")
+            logger.info("Retention connected: application_name=%s", cur.fetchone()[0])
             if args.dry_run:
                 cur.execute(
                     f"SELECT count(*) FROM {SCHEMA}.messages "
@@ -83,11 +133,16 @@ def main():
                 # Archive first — same transaction as the prune, so a failure rolls
                 # back both and no history is ever lost. Idempotent on re-run
                 # (ON CONFLICT skips rows already archived).
+                columns = sql.SQL(", ").join(sql.Identifier(c) for c in _shared_columns(cur))
+                # Only the column list is composed. SCHEMA is a constant, so the statement keeps
+                # its literal "partyline.messages" text.
                 cur.execute(
-                    f"INSERT INTO {SCHEMA}.messages_archive "
-                    f"SELECT * FROM {SCHEMA}.messages "
-                    "WHERE created_at < now() - make_interval(days => %s) "
-                    "ON CONFLICT (id) DO NOTHING",
+                    sql.SQL(
+                        f"INSERT INTO {SCHEMA}.messages_archive ({{cols}}) "
+                        f"SELECT {{cols}} FROM {SCHEMA}.messages "
+                        "WHERE created_at < now() - make_interval(days => %s) "
+                        "ON CONFLICT (id) DO NOTHING"
+                    ).format(cols=columns),
                     (args.retention_days,),
                 )
                 archived = cur.rowcount
@@ -119,4 +174,12 @@ def main():
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO)
+    try:
+        from app.redact import install as install_log_redaction
+    except ImportError:
+        # Without the app package the job's own logs still carry no secrets (it logs counts
+        # and identities only), so this is defence in depth, not a precondition.
+        logger.warning("log redaction unavailable: app package not importable")
+    else:
+        install_log_redaction()
     main()
