@@ -86,7 +86,6 @@ def test_nothing_selected_is_missing_not_guessed():
 
 
 @pytest.mark.parametrize("pending,issue", [
-    ("gcp-iam", "#119"),
     ("azure-entra", "#120"),
     ("aws-rds-iam", "#120"),
 ])
@@ -211,7 +210,7 @@ def test_settings_db_configured_is_false_not_raising_when_unselected(clean_env):
 
 
 def test_settings_invalid_selection_reads_as_unconfigured(clean_env):
-    clean_env.setenv("PARTYLINE_DB_AUTH", "gcp-iam")
+    clean_env.setenv("PARTYLINE_DB_AUTH", "azure-entra")
     assert config.settings.db_configured is False
     with pytest.raises(ConfigInvalid):
         _ = config.settings.db_auth
@@ -271,9 +270,9 @@ def test_nothing_selected_serves_health_instead_of_crashing():
 
 def test_invalid_explicit_selection_refuses_to_start():
     # Explicit but wrong settings fail closed; there is no silent fallback.
-    result = _startup({"PARTYLINE_DB_AUTH": "gcp-iam"})
+    result = _startup({"PARTYLINE_DB_AUTH": "azure-entra"})
     assert result.returncode != 0
-    assert "gcp-iam" in result.stderr and "#119" in result.stderr
+    assert "azure-entra" in result.stderr and "#120" in result.stderr
 
 
 def test_login_password_in_password_mode_returns_pgpassword(clean_env):
