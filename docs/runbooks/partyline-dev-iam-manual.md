@@ -8,9 +8,18 @@ It is **dev only**. It does not touch production, Cloud SQL data, or any Aura re
 
 ## Who runs this
 
-Someone who can set IAM policies on `aura-518012`: an **owner**, or a holder of
-`roles/resourcemanager.projectIamAdmin`. The deployer (alan.dennis@covasant.com) has **editor**, which cannot
-set IAM policies. That is why these steps need a second person.
+A project **owner** can run every step. Anyone else needs all of these, because each resource keeps its own
+policy:
+
+| Bindings | Role needed to set them |
+|---|---|
+| 3, 4, 6, 8 (project) | `roles/resourcemanager.projectIamAdmin` |
+| 1 (bucket) | `roles/storage.admin` |
+| 2 (Artifact Registry repo) | `roles/artifactregistry.admin`. `repoAdmin` is not enough: it can't set the repo's policy. |
+| 5 (secret) | `roles/secretmanager.admin` |
+| 7 (service account) | `roles/iam.serviceAccountAdmin` |
+
+An owner can also make a single binding for someone else. The script skips any binding that already exists.
 
 ## What is already in place
 
@@ -26,7 +35,7 @@ Created by the deployer before this runbook:
 | Artifact Registry | `partyline` in `us-east4` | Docker format. |
 | Cloud Build bucket | `gs://aura-518012_cloudbuild` | Created by Cloud Build on first use. |
 
-Not yet created: the runtime service account `partyline-dev-run`. Step 1 creates it.
+The runtime service account `partyline-dev-run` was created on 2026-12-24. Step 1 creates it if it is missing.
 
 ## What the bindings are for
 
@@ -41,13 +50,15 @@ Each binding is the smallest one that lets a named step work.
 | 5 | Runtime SA | `roles/secretmanager.secretAccessor` | secret `partyline-dev-db-password` | The service reads the database password at startup. Only this one secret. |
 | 6 | Deployer `user:alan.dennis@covasant.com` | `roles/run.admin` | project | Creates and updates the Cloud Run service, including who may invoke it. |
 | 7 | Deployer | `roles/iam.serviceAccountUser` | runtime SA | Lets the deployer run the Cloud Run service as the runtime SA. |
+| 8 | Runtime SA | `roles/cloudsql.instanceUser` | project | Logs in to the database with an IAM token (`PARTYLINE_DB_AUTH=gcp-iam`). Not used by password login. |
 
 Rows 1–3 let Cloud Build run. Rows 4–5 let the running service reach its database. Rows 6–7 let the deployer
-ship the service.
+ship the service. Row 8 is for IAM database login, which also needs the instance flag
+`cloudsql.iam_authentication=on` and an IAM database user. Neither this runbook nor the script sets those.
 
 ## Before you start
 
-1. Confirm the account you're using. It needs owner, or `roles/resourcemanager.projectIamAdmin`.
+1. Confirm the account you're using. It needs owner, or the roles listed under "Who runs this".
 
    ```bash
    gcloud auth list
@@ -137,10 +148,17 @@ gcloud iam service-accounts add-iam-policy-binding "$RUN_SA_EMAIL" --project=$PR
   --member="$DEPLOYER" --role=roles/iam.serviceAccountUser
 ```
 
+### Step 9. Let the runtime log in to the database with IAM (binding 8)
+
+```bash
+gcloud projects add-iam-policy-binding $PROJECT \
+  --member="$RUN_SA" --role=roles/cloudsql.instanceUser
+```
+
 ## Check each binding by hand
 
-Run these after the steps. Each should print the member you expect. An empty result means the binding is
-missing.
+`scripts/bootstrap_iam_dev.sh --verify` checks all eight and changes nothing. Without the script, run these
+after the steps. Each should print the member you expect. An empty result means the binding is missing.
 
 ```bash
 # 1. Cloud Build source bucket
@@ -163,9 +181,12 @@ gcloud projects get-iam-policy $PROJECT --flatten="bindings[]" --filter="binding
 
 # 7. Deployer actAs on the runtime SA
 gcloud iam service-accounts get-iam-policy "$RUN_SA_EMAIL" --project=$PROJECT --format=json | grep -A2 serviceAccountUser
+
+# 8. IAM database login
+gcloud projects get-iam-policy $PROJECT --flatten="bindings[]" --filter="bindings.role=roles/cloudsql.instanceUser" --format="value(bindings.members)"
 ```
 
-Pass means all seven show the member listed in the table above.
+Pass means all eight show the member listed in the table above.
 
 ## The same steps in the Cloud Console
 
@@ -177,9 +198,10 @@ Use this if you can't run gcloud. The labels may shift slightly between console 
    → **Grant access**. Principal: `1055364593305-compute@developer.gserviceaccount.com`. Role: **Storage Object Viewer**.
 3. **Binding 2, Artifact Registry.** Artifact Registry → Repositories → `partyline` (us-east4) → **Permissions**
    tab → **Grant access**. Principal: the compute SA. Role: **Artifact Registry Writer**.
-4. **Bindings 3 and 4, project roles.** IAM & Admin → IAM → **Grant access**.
+4. **Bindings 3, 4 and 8, project roles.** IAM & Admin → IAM → **Grant access**.
    - Principal `1055364593305-compute@developer.gserviceaccount.com`, role **Logs Writer**.
-   - Principal `partyline-dev-run@aura-518012.iam.gserviceaccount.com`, role **Cloud SQL Client**.
+   - Principal `partyline-dev-run@aura-518012.iam.gserviceaccount.com`, roles **Cloud SQL Client** and
+     **Cloud SQL Instance User**.
 5. **Binding 5, secret.** Secret Manager → `partyline-dev-db-password` → **Permissions** tab → **Grant access**.
    Principal: the runtime SA. Role: **Secret Manager Secret Accessor**.
 6. **Binding 6, deployer run.admin.** IAM & Admin → IAM → **Grant access**. Principal
@@ -198,6 +220,7 @@ actually made.
 ```bash
 gcloud projects remove-iam-policy-binding $PROJECT --member="$COMPUTE_SA" --role=roles/logging.logWriter
 gcloud projects remove-iam-policy-binding $PROJECT --member="$RUN_SA" --role=roles/cloudsql.client
+gcloud projects remove-iam-policy-binding $PROJECT --member="$RUN_SA" --role=roles/cloudsql.instanceUser
 gcloud projects remove-iam-policy-binding $PROJECT --member="$DEPLOYER" --role=roles/run.admin
 gcloud storage buckets remove-iam-policy-binding gs://aura-518012_cloudbuild --member="$COMPUTE_SA" --role=roles/storage.objectViewer
 gcloud artifacts repositories remove-iam-policy-binding partyline --project=$PROJECT --location=$REGION --member="$COMPUTE_SA" --role=roles/artifactregistry.writer
@@ -210,7 +233,8 @@ not cover it.
 
 ## Troubleshooting
 
-- **`PERMISSION_DENIED` on `setIamPolicy`.** The account lacks owner or `projectIamAdmin`. Use an owner account.
+- **`PERMISSION_DENIED` on `setIamPolicy`.** The error names the resource. See "Who runs this" for the role
+  that resource needs, or ask an owner to make that one binding.
 - **`Secret ... not found`.** Stop. Ask Alan. The secret is created before this runbook.
 - **Build still fails with 403 after bindings 1–3.** Wait a minute, since IAM changes can take a little time to
   propagate, then retry. If it still fails, send Alan the exact error text. The build's service account may be
@@ -222,5 +246,6 @@ not cover it.
 
 ## Script, for comparison
 
-`scripts/bootstrap_iam_dev.sh` runs steps 1–8 and the checks in one command. `--dry-run` prints the commands
-without running them. `--undo` removes the bindings. The commands in this runbook and the script are the same.
+`scripts/bootstrap_iam_dev.sh` runs steps 1–9 and the checks in one command. It carries on past a refused
+binding and exits non-zero if any is missing at the end. `--dry-run` prints the commands without running them.
+`--verify` only checks. `--undo` removes the bindings. The commands in this runbook and the script are the same.
