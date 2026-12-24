@@ -65,6 +65,24 @@ describe("work-status roster helpers", () => {
     expect(filterByWorkStatus(rows, "blocked").map((x) => x.agent_id)).toEqual(["stuck"]);
   });
 
+  it("excludes stale declarations from pill counts and their rows, but not from All", () => {
+    const mixed = [
+      { agent_id: "live_free", status: "live", work_status: "available" },
+      { agent_id: "idle_busy", status: "idle", work_status: "busy" },
+      { agent_id: "gone_free", status: "stale", work_status: "available" },
+      { agent_id: "gone_busy", status: "stale", work_status: "busy" },
+      { agent_id: "gone_stuck", status: "stale", work_status: "blocked" },
+      { agent_id: "gone_silent", status: "stale", work_status: null },
+    ];
+    const counts = countWorkStatuses(mixed);
+    expect(counts).toEqual({ available: 1, busy: 1, blocked: 0, away: 0, undeclared: 1 });
+    for (const state of ["available", "busy", "blocked"] as const) {
+      expect(filterByWorkStatus(mixed, state)).toHaveLength(counts[state]);
+    }
+    expect(filterByWorkStatus(mixed, "available").map((x) => x.agent_id)).toEqual(["live_free"]);
+    expect(filterByWorkStatus(mixed, "all")).toHaveLength(6);
+  });
+
   it("builds GitHub links for issue-shaped work-status refs", () => {
     expect(workStatusIssueHref("alanatcovasant/partyline#121"))
       .toBe("https://github.com/alanatcovasant/partyline/issues/121");
