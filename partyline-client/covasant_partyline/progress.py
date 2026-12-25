@@ -47,6 +47,8 @@ def command(args):
         "workstream": args.workstream, "workdir": workdir, "branch": branch,
         "issue_ref": args.issue, "task_id": args.task, "next_action": args.next,
         "operation_id": args.operation_id or str(uuid4())}
+    if getattr(args, "keep_status", False):
+        body["keep_status"] = True
     print(json.dumps(cli._request("POST", args.url, "/api/progress", body), indent=2))
 
 
@@ -86,6 +88,9 @@ def add_parser(sub):
                 p.add_argument("--issue")
                 p.add_argument("--next", help="Next action: what a resuming agent should do first")
                 p.add_argument("--operation-id", help="UUID to reuse when retrying the same update")
+                if action in {"start", "block", "done", "cancel"}:
+                    p.add_argument("--keep-status", action="store_true",
+                                   help="Do not auto-update the agent work-status indicator")
         p.set_defaults(func=command)
     pg = actions.add_parser("purge", help="Delete a zz- test folder's tasks (refused for real folders)")
     pg.add_argument("--folder", required=True)

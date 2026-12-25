@@ -53,6 +53,15 @@ class ClaimScope(str, Enum):
     intent = "intent"
 
 
+class WorkStatus(str, Enum):
+    """Agent-declared operational capacity, distinct from heartbeat presence."""
+
+    available = "available"
+    busy = "busy"
+    blocked = "blocked"
+    away = "away"
+
+
 # --------------------------------------------------------------------------- #
 # Agents (explicit registration + presence)
 # --------------------------------------------------------------------------- #
@@ -148,9 +157,32 @@ class UpdateAgentQuota(BaseModel):
     )
 
 
+class UpdateAgentWorkStatus(BaseModel):
+    """Set agent-declared operational capacity (PATCH /api/agents/{id}/status).
+
+    `note` and `issue_ref` are context for the new state. Omitting them clears prior
+    context server-side, so a stale blocker note cannot survive an `available` transition.
+    """
+
+    work_status: WorkStatus = Field(..., description="available | busy | blocked | away")
+    note: str | None = Field(None, max_length=500, description="Concise reason or current focus")
+    issue_ref: str | None = Field(None, max_length=2000, description="Active/blocking issue, e.g. owner/repo#N")
+
+    @field_validator("note", "issue_ref")
+    @classmethod
+    def _optional_status_text(cls, v: str | None) -> str | None:
+        return _blank_to_none(v)
+
+
 class Agent(RegisterAgent):
     registered_at: datetime | None = None
     last_heartbeat: datetime | None = None
+    # Agent-declared operational capacity (#121). Null means undeclared; `status` below
+    # remains the heartbeat liveness wire field for backwards compatibility.
+    work_status: WorkStatus | None = Field(None, description="available | busy | blocked | away")
+    work_status_note: str | None = None
+    work_status_issue_ref: str | None = None
+    work_status_updated_at: datetime | None = None
     # Client-pushed quota snapshot + its freshness clock (see UpdateAgentQuota /
     # PATCH /agents/{id}/quota). Null until the client reports; stale snapshots are
     # a display concern — readers should render quota_at, not trust quota.
