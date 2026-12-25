@@ -891,14 +891,18 @@ def upsert_seat(
     summary: str | None = None,
     metadata: dict | None = None,
     action: str = "switched",
+    lock_timeout_ms: int | None = None,
 ) -> dict:
     """Upsert a seat's work context and journal the change (#54).
 
     Journals when the context actually changed (issue/repo/branch/status) or on first
-    sight; a heartbeat-identical upsert only bumps updated_at.
+    sight; a heartbeat-identical upsert only bumps updated_at. `lock_timeout_ms` caps
+    the wait for a locked row (raises LockNotAvailable) for best-effort callers.
     """
     now = datetime.now(timezone.utc)
     with get_pool().connection() as conn:
+        if lock_timeout_ms is not None:
+            conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(lock_timeout_ms),))
         row = conn.execute(
             "SELECT repo, branch, issue_ref, status FROM seats WHERE seat_id = %s",
             (seat_id,),
