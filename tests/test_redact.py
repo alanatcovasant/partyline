@@ -38,6 +38,16 @@ SECRETS = {
         (f"credential {SECRETS['google']} refreshed", SECRETS["google"]),
         (f"pat {SECRETS['databricks']} used", SECRETS["databricks"]),
         (f"jwt {SECRETS['jwt']} verified", SECRETS["jwt"]),
+        # Quoted keys: JSON bodies and dict reprs
+        (f'{{"password": "{SECRETS["kv_password"]}", "user": "x"}}', SECRETS["kv_password"]),
+        (f"{{'access_token': '{SECRETS['token']}'}}", SECRETS["token"]),
+        (f'body="{{\\"client_secret\\": \\"{SECRETS["token"]}\\"}}"', SECRETS["token"]),
+        (f'{{"password": "quo\\"te{SECRETS["kv_password"]}"}}', SECRETS["kv_password"]),
+        (f'truncated {{"password": "{SECRETS["kv_password"]}', SECRETS["kv_password"]),
+        # Prefixed names: environment variables
+        (f"DB_PASSWORD={SECRETS['kv_password']}", SECRETS["kv_password"]),
+        (f"PARTYLINE_TOKEN={SECRETS['token']}", SECRETS["token"]),
+        (f"GITHUB_WEBHOOK_SECRET: {SECRETS['token']}", SECRETS["token"]),
     ],
 )
 def test_secret_is_removed_from_log_text(line, secret):
@@ -53,6 +63,8 @@ def test_secret_is_removed_from_log_text(line, secret):
         "agent_id=alan_partyline_1 message_type=status",
         "GET /api/messages?limit=20 200 OK",
         "connecting to host db.internal port 5432 as user partyline",
+        "token_count=7 tokens=5 secret_name=partyline-dev-db-password",
+        '{"summary": "rotate the password today", "id": 5}',
     ],
 )
 def test_ordinary_log_text_is_unchanged(line):

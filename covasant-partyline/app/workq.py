@@ -103,6 +103,7 @@ class Release(BaseModel):
     # a verified "closed upstream" verdict (#86): the reporter just looked at GitHub, so the mirror is
     # corrected in the same call and the item cannot drift back into `ready`. Never accepts "open".
     gh_state: str | None = Field(None, pattern=r"^(?i:closed)$")
+    keep_status: bool = False  # do not auto-transition the agent work status to available
 
 
 # claimed = a live row in `claims` for this issue; compared case-insensitively because repo casing varies
@@ -342,6 +343,8 @@ def next_item(body: Next) -> dict:
             _SELECT + " WHERE w.gh_state='open' AND c.agent_id = %s" + _ORDER, (body.agent_id,)).fetchall()
         if own:
             out = _unit(own, True, conn)
+            db._set_agent_work_status_conn(
+                conn, body.agent_id, "busy", "work next", out["source_ref"])
             conn.commit()
             _journal_next(body, "resumed", sprint_no, out)
             return out
@@ -386,6 +389,8 @@ def release(body: Release) -> dict:
         if body.gh_state:
             closed = conn.execute("UPDATE work_items SET gh_state='closed', synced_at=now() "
                                   "WHERE lower(source_ref) = lower(%s)", (body.issue_ref,)).rowcount
+        if rows and not body.keep_status:
+            db._auto_available_if_idle_conn(conn, body.agent_id)
         conn.commit()
     for row in rows:
         events.emit_internal(

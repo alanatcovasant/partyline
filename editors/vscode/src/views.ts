@@ -35,6 +35,16 @@ export class MessagesProvider implements vscode.TreeDataProvider<PartylineMessag
 
 // --- Agents Tree ---
 
+export function workStatusBadge(status?: string | null): string {
+  switch (status) {
+    case "available": return "🟢 available";
+    case "busy": return "🟠 busy";
+    case "blocked": return "🔴 blocked";
+    case "away": return "⚪ away";
+    default: return "◌ undeclared";
+  }
+}
+
 export class AgentsProvider implements vscode.TreeDataProvider<PartylineAgent> {
   private agents: PartylineAgent[] = [];
   private _onDidChange = new vscode.EventEmitter<void>();
@@ -55,13 +65,20 @@ export class AgentsProvider implements vscode.TreeDataProvider<PartylineAgent> {
     const ageMs = Date.now() - new Date(agent.last_heartbeat).getTime();
     const online = isFinite(ageMs) && ageMs < 120_000;
 
-    // Description shows the last status (the useful at-a-glance signal); fall back to the
-    // repo when the agent hasn't posted a status yet.
+    // Description leads with declared work capacity, then the latest freeform status.
+    // The icon remains heartbeat presence: the two signals answer different questions.
     const repoLabel = `${agent.repo}${agent.branch ? "/" + agent.branch : ""}`;
-    item.description = agent.last_status
+    const activityLabel = agent.last_status
       ? agent.last_status.replace(/\s+/g, " ").slice(0, 60)
       : repoLabel;
+    const workBadge = workStatusBadge(agent.work_status);
+    item.description = `${workBadge} · ${activityLabel}`;
 
+    const workStatusBlock =
+      `\n\n**Work status:** ${workBadge}` +
+      (agent.work_status_note ? `\n\n${agent.work_status_note}` : "") +
+      (agent.work_status_issue_ref ? `\n\nIssue: \`${agent.work_status_issue_ref}\`` : "") +
+      (agent.work_status_updated_at ? `\n\nDeclared: ${new Date(agent.work_status_updated_at).toLocaleString()}` : "");
     const statusBlock = agent.last_status
       ? `\n\n**Last status**${agent.last_status_at ? ` · ${new Date(agent.last_status_at).toLocaleString()}` : ""}:\n\n${agent.last_status}`
       : "\n\n_No status posted yet._";
@@ -71,6 +88,7 @@ export class AgentsProvider implements vscode.TreeDataProvider<PartylineAgent> {
       `Repo: ${repoLabel}\n\nOwner: ${agent.owner}\n\n` +
       (runtimeLabel ? `Runtime: ${runtimeLabel}\n\n` : "") +
       `Last seen: ${new Date(agent.last_heartbeat).toLocaleString()}` +
+      workStatusBlock +
       statusBlock
     );
 

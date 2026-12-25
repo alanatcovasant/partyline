@@ -6,12 +6,16 @@ Unit tests only: no GCP, no database. Credentials are injected through
 
 from __future__ import annotations
 
+import os
+import pathlib
+import subprocess
+import sys
 from datetime import datetime, timedelta, timezone
 
 import pytest
 
 from app import dbauth
-from app.config import ConfigInvalid, resolve_db_auth, validate_postgres
+from app.config import ConfigInvalid, Settings, resolve_db_auth, validate_postgres
 
 GCP_ENV = {
     "PARTYLINE_DB_AUTH": "gcp-iam",
@@ -184,3 +188,65 @@ def test_login_password_under_gcp_iam_is_the_minted_token(gcp_env):
     _use_creds(gcp_env, FakeCreds(tokens=["tok-login"], expiries=[_in(3600)]))
     gcp_env.setattr(dbauth, "mint_lakebase_token", lambda: pytest.fail("lakebase used under gcp-iam"))
     assert dbauth.login_password() == "tok-login"
+
+
+# --------------------------------------------------------------------------- #
+# The server must actually connect in this mode
+# --------------------------------------------------------------------------- #
+
+
+def test_static_password_is_refused_next_to_gcp_iam():
+    with pytest.raises(ConfigInvalid, match="PGPASSWORD"):
+        validate_postgres(dict(GCP_ENV, PGPASSWORD="static"), "gcp-iam")
+
+
+def test_db_is_configured_without_a_lakebase_endpoint(gcp_env):
+    # Regression: every non-password mode used to need ENDPOINT_NAME, so a gcp-iam server
+    # waited for a Lakebase endpoint for ever and never opened its pool.
+    assert Settings(pg_host=None, pg_user=None, endpoint_name=None).db_configured is True
+
+
+def test_lakebase_still_needs_its_endpoint(gcp_env):
+    gcp_env.setenv("PARTYLINE_DB_AUTH", "lakebase")
+    assert Settings(pg_host=None, pg_user=None, endpoint_name=None).db_configured is False
+
+
+_BOOT = """
+import datetime, os
+token = os.environ.pop("TEST_DB_TOKEN")
+from app import dbauth
+class Creds:
+    token = None
+    expiry = None
+    def refresh(self, request):
+        self.token = token
+        self.expiry = datetime.datetime.now(datetime.timezone.utc).replace(tzinfo=None) + datetime.timedelta(hours=1)
+dbauth._gcp_credentials_source = lambda: Creds()
+from fastapi.testclient import TestClient
+from app.main import app
+with TestClient(app) as client:
+    assert client.get("/api/health").json()["db_configured"] is True
+    response = client.get("/api/agents")
+    assert response.status_code == 200, response.text
+print("SERVED")
+"""
+
+
+def test_server_reaches_postgres_with_the_minted_token():
+    import psycopg
+
+    try:
+        psycopg.connect(connect_timeout=3).close()  # PG* from tests/conftest.py
+    except psycopg.OperationalError as exc:
+        pytest.skip(f"no usable local Postgres (run: docker compose up -d): {exc}")
+    # The minted token is the login password, so the test database's password stands in for it.
+    env = {k: v for k, v in os.environ.items() if k not in RELEVANT_ENV}
+    env.update(
+        PARTYLINE_DB_AUTH="gcp-iam",
+        PGHOST=os.environ["PGHOST"], PGPORT=os.environ["PGPORT"], PGUSER=os.environ["PGUSER"],
+        PGDATABASE=os.environ["PGDATABASE"], PGSSLMODE=os.environ["PGSSLMODE"],
+        PARTYLINE_OTEL_ENABLED="false", TEST_DB_TOKEN=os.environ["PGPASSWORD"],
+        PYTHONPATH=str(pathlib.Path(__file__).parents[1] / "covasant-partyline"),
+    )
+    result = subprocess.run([sys.executable, "-c", _BOOT], env=env, capture_output=True, text=True, timeout=90)
+    assert result.returncode == 0 and "SERVED" in result.stdout, result.stderr[-2000:]

@@ -38,6 +38,7 @@ from .models import (
     SeatUpsert,
     UpdateAgentQuota,
     UpdateAgentRuntime,
+    UpdateAgentWorkStatus,
 )
 from .targets import infer_resource_type
 from .notify import hub
@@ -54,7 +55,7 @@ async def record_progress(body: progress.ProgressUpdate, request: Request) -> di
         out = await run_in_threadpool(progress.record, body, await resolve_author(request))
     except ValueError as exc:
         raise HTTPException(409, str(exc))
-    _seat_touch(body.agent_id, body.seat_id, None, body.branch, body.issue_ref)
+    await _seat_touch(body.agent_id, body.seat_id, None, body.branch, body.issue_ref)
     return out
 
 
@@ -231,8 +232,8 @@ async def sprint_create(body: sprint.SprintCreate) -> dict:
 @router.post("/sprint/{sprint_number}/events")
 async def sprint_record_event(sprint_number: int, body: sprint.SprintEventCreate) -> dict:
     out = await run_in_threadpool(sprint.record_event, sprint_number, body)
-    _seat_touch(body.agent_id, body.seat_id, body.repo, None,
-                f"{body.repo}#{body.issue_number}")
+    await _seat_touch(body.agent_id, body.seat_id, body.repo, None,
+                      f"{body.repo}#{body.issue_number}")
     return out
 
 
@@ -396,15 +397,23 @@ async def seat_journal(seat_id: str, limit: int = Query(100, ge=1, le=1000)) -> 
     return await run_in_threadpool(db.seat_journal, seat_id, limit)
 
 
-def _seat_touch(agent_id: str | None, seat_id: str | None, repo: str | None,
-                branch: str | None, issue_ref: str | None) -> None:
+_SEAT_TOUCH_LOCK_TIMEOUT_MS = 2000
+
+
+async def _seat_touch(agent_id: str | None, seat_id: str | None, repo: str | None,
+                      branch: str | None, issue_ref: str | None) -> None:
     """Best-effort seat context update from an interaction carrying seat_id.
-    Never breaks the primary write."""
+    Never breaks the primary write.
+
+    Runs in the threadpool: on the event loop, one locked seat row would freeze every
+    request until statement_timeout. The lock wait is capped for the same reason: the
+    primary write has already committed, so its caller should not wait long for this."""
     if not agent_id:
         return
     try:
-        db.upsert_seat(seat_id or agent_id, agent_id, repo=repo, branch=branch,
-                       issue_ref=issue_ref)
+        await run_in_threadpool(
+            db.upsert_seat, seat_id or agent_id, agent_id, repo=repo, branch=branch,
+            issue_ref=issue_ref, lock_timeout_ms=_SEAT_TOUCH_LOCK_TIMEOUT_MS)
     except Exception:
         log.warning("seat update failed seat_id=%s", seat_id or agent_id, exc_info=True)
 
@@ -512,16 +521,68 @@ async def update_agent_quota(agent_id: str, body: UpdateAgentQuota) -> dict:
     return row
 
 
+@router.patch("/agents/{agent_id}/status", response_model=Agent)
+async def update_agent_work_status(agent_id: str, body: UpdateAgentWorkStatus) -> dict:
+    """Set agent-declared operational capacity (#121).
+
+    This is deliberately separate from `Agent.status` (heartbeat liveness): an agent may
+    be live and busy, live and available, or available-on-paper but stale. The write also
+    refreshes the heartbeat, synchronizes the primary seat, journals the transition, and
+    emits an SSE wake-up for live roster updates.
+    """
+    try:
+        row = await run_in_threadpool(
+            db.update_agent_work_status,
+            agent_id,
+            body.work_status.value,
+            body.note,
+            body.issue_ref,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Unknown agent_id: {agent_id}")
+    log.info(
+        "update_agent_work_status ok agent_id=%s work_status=%s",
+        agent_id,
+        body.work_status.value,
+    )
+    return db._classify_row(row)
+
+
 @router.get("/agents", response_model=list[Agent])
-async def list_agents(active_within_seconds: int | None = None, include_stale: bool = False) -> list[dict]:
-    """Registered agents with presence labels.
+async def list_agents(
+    active_within_seconds: int | None = None,
+    include_stale: bool = False,
+    work_status: str | None = None,
+    repo: str | None = None,
+    owner: str | None = None,
+    only_live: bool | None = None,
+    only_reading: bool = False,
+) -> list[dict]:
+    """Registered agents with presence labels and optional capacity filters.
 
     `include_stale=true` returns everyone ever registered — use it to answer "does this
     agent exist at all", which a filtered roster cannot: an omitted row and a nonexistent
-    agent look identical to the caller.
+    agent look identical to the caller. `work_status` accepts one value or a comma-separated
+    list. Availability is intersected with the active heartbeat window by default;
+    include_stale=true is the explicit full-history opt-in, while only_reading=true also
+    requires a recent read cursor.
     """
     started = time.perf_counter()
-    agents = await run_in_threadpool(db.list_agents, active_within_seconds, include_stale)
+    try:
+        agents = await run_in_threadpool(
+            db.list_agents,
+            active_within_seconds,
+            include_stale,
+            work_status=work_status,
+            repo=repo,
+            owner=owner,
+            only_live=only_live,
+            only_reading=only_reading,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     elapsed_ms = (time.perf_counter() - started) * 1000
 
     if not agents:
@@ -614,7 +675,7 @@ async def post_message(body: PostMessage, request: Request) -> dict:
         body.branch,
         len(row.get("delivery_warnings") or []),
     )
-    _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.issue_ref)
+    await _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.issue_ref)
     return row
 
 
@@ -759,7 +820,7 @@ async def claim_resource(body: ClaimRequest) -> dict:
         ttl,
     )
     if acquired:
-        _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.resource_path)
+        await _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.resource_path)
     return {"acquired": acquired, "claim": claim}
 
 
@@ -788,7 +849,7 @@ async def claim_work_item(body: ClaimWorkItemRequest) -> dict:
         blocker.get("agent_id") if blocker else None,
     )
     if acquired:
-        _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.work_item)
+        await _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.work_item)
     return {"acquired": acquired, "claims": claims, "blocker": blocker}
 
 

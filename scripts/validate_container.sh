@@ -49,12 +49,21 @@ fi
 # --- negative cases -------------------------------------------------------------------------
 
 # An explicitly selected but unsupported auth mode must refuse to start (exit non-zero).
+out=$("${COMPOSE[@]}" run --rm -T -e PARTYLINE_DB_AUTH=azure-entra app 2>&1)
+rc=$?
+if [ "$rc" -ne 0 ] && echo "$out" | grep -q "azure-entra"; then
+  pass "PARTYLINE_DB_AUTH=azure-entra refuses to start (exit $rc)"
+else
+  fail "PARTYLINE_DB_AUTH=azure-entra refuses to start" "exit=$rc output=${out:0:160}"
+fi
+
+# gcp-iam is served, but not next to the static PGPASSWORD that compose sets.
 out=$("${COMPOSE[@]}" run --rm -T -e PARTYLINE_DB_AUTH=gcp-iam app 2>&1)
 rc=$?
-if [ "$rc" -ne 0 ] && echo "$out" | grep -q "gcp-iam"; then
-  pass "PARTYLINE_DB_AUTH=gcp-iam refuses to start (exit $rc)"
+if [ "$rc" -ne 0 ] && echo "$out" | grep -q "must not be combined with PGPASSWORD"; then
+  pass "PARTYLINE_DB_AUTH=gcp-iam with PGPASSWORD refuses to start (exit $rc)"
 else
-  fail "PARTYLINE_DB_AUTH=gcp-iam refuses to start" "exit=$rc output=${out:0:160}"
+  fail "PARTYLINE_DB_AUTH=gcp-iam with PGPASSWORD refuses to start" "exit=$rc output=${out:0:160}"
 fi
 
 # An unknown auth mode must also refuse, not fall back to password.

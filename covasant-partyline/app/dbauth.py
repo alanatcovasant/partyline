@@ -5,8 +5,8 @@ only piece that needs a cloud SDK, and that SDK is imported lazily, so ``passwor
 (local development, docker compose, a plain VM) runs without ``databricks-sdk``.
 
 Provider selection lives in :mod:`app.config` (``settings.db_auth``). This module supplies
-the credential behind each mode. ``gcp-iam``, ``azure-entra`` and ``aws-rds-iam`` plug in
-here when their targets land.
+the credential behind each mode. ``azure-entra`` and ``aws-rds-iam`` plug in here when their
+targets land.
 """
 
 from __future__ import annotations
