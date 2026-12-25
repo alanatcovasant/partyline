@@ -1,0 +1,11 @@
+{
+  "name": "Databricks proxy mode outside the trusted Databricks runtime",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "databricks-proxy",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "requires a detectable Databricks Apps runtime"
+  ]
+}

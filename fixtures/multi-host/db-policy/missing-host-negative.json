@@ -1,0 +1,13 @@
+{
+  "name": "PGHOST is required without DATABASE_URL",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PGHOST is required"
+  ]
+}

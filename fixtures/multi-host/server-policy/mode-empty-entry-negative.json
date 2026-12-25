@@ -1,0 +1,15 @@
+{
+  "name": "authentication mode list rejects empty comma entries",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc,,bearer",
+    "PARTYLINE_OIDC_ISSUER": "https://issuer.example.com",
+    "PARTYLINE_OIDC_AUDIENCE": "partyline",
+    "PARTYLINE_AUTHZ_ALLOW_ANY_VERIFIED": "true",
+    "PARTYLINE_BEARER_TOKENS": "alpha0123456789abcdef0123456789abcdef",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AUTH_MODE must not contain empty entries"
+  ]
+}

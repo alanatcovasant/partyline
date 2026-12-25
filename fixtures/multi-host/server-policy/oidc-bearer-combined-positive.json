@@ -1,0 +1,12 @@
+{
+  "name": "combined OIDC and bearer machine authentication",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc,bearer",
+    "PARTYLINE_OIDC_ISSUER": "https://accounts.google.com",
+    "PARTYLINE_OIDC_AUDIENCE": "https://partyline.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": true
+}

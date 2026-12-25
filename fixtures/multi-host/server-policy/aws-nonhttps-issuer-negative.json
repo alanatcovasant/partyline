@@ -1,0 +1,14 @@
+{
+  "name": "optional AWS ALB issuer must be HTTPS when set",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "aws-alb",
+    "PARTYLINE_ALB_SIGNER_ARN": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/partyline/0123456789abcdef",
+    "PARTYLINE_ALB_ISSUER": "http://issuer.example.com",
+    "PARTYLINE_AUTHZ_ALLOWED_DOMAINS": "example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_ALB_ISSUER must be an HTTPS URL"
+  ]
+}

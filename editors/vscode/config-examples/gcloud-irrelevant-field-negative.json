@@ -1,0 +1,9 @@
+{
+  "url": "https://partyline-example-uc.a.run.app",
+  "agentId": "alan_partyline_devin_1",
+  "auth": {
+    "provider": "gcloud",
+    "audience": "partyline",
+    "resource": "api://partyline"
+  }
+}

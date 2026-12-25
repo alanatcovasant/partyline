@@ -1,0 +1,13 @@
+{
+  "name": "production runtime may explicitly disable owner DDL",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db.example.com",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline_runtime",
+    "PGPASSWORD": "secret",
+    "PGSSLMODE": "verify-full",
+    "PARTYLINE_AUTO_MIGRATE": "false"
+  },
+  "expect_valid": true
+}

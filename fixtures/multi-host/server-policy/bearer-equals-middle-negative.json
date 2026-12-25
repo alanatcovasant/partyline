@@ -1,0 +1,11 @@
+{
+  "name": "bearer padding is only valid at the end of the token",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab=cd"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "RFC 6750"
+  ]
+}

@@ -1,0 +1,13 @@
+{
+  "user": {},
+  "clone": {
+    "url": "http://partyline.internal",
+    "auth": {
+      "provider": "bearer",
+      "tokenEnv": "PARTYLINE_TOKEN",
+      "allowCleartext": true
+    }
+  },
+  "urlExplicit": true,
+  "expect_valid": true
+}

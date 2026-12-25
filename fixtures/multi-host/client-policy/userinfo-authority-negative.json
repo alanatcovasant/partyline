@@ -1,0 +1,16 @@
+{
+  "user": {},
+  "clone": {
+    "url": "http://localhost:8000@evil.example",
+    "auth": {
+      "provider": "bearer",
+      "tokenEnv": "PARTYLINE_TOKEN",
+      "allowCleartext": true
+    }
+  },
+  "urlExplicit": true,
+  "expect_valid": false,
+  "expect_errors": [
+    "must not embed username/password userinfo"
+  ]
+}

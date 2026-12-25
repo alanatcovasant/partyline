@@ -1,0 +1,12 @@
+{
+  "name": "AWS ALB signed-header mode with signer, issuer, client, and authorization configured",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "aws-alb",
+    "PARTYLINE_ALB_SIGNER_ARN": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/partyline/0123456789abcdef",
+    "PARTYLINE_ALB_ISSUER": "https://cognito-idp.us-east-1.amazonaws.com/us-east-1_example",
+    "PARTYLINE_ALB_CLIENT_ID": "example-client",
+    "PARTYLINE_AUTHZ_ALLOWED_DOMAINS": "example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": true
+}

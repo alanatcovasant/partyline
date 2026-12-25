@@ -1,0 +1,12 @@
+{
+  "name": "APP_HOST must not be empty",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "APP_HOST": " ",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "APP_HOST must not be empty"
+  ]
+}

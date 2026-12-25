@@ -1,0 +1,16 @@
+{
+  "user": {
+    "auth": {
+      "provider": "databricks",
+      "profile": "user-nested-profile"
+    },
+    "databricksProfile": "user-legacy-profile"
+  },
+  "clone": {
+    "url": "https://mcp-covasant-partyline-123.1.azure.databricksapps.com",
+    "databricksProfile": "clone-legacy-profile"
+  },
+  "urlExplicit": true,
+  "expect_valid": true,
+  "expect_profile": "user-nested-profile"
+}

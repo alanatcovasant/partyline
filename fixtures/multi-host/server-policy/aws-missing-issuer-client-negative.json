@@ -1,0 +1,14 @@
+{
+  "name": "aws-alb fails closed without issuer/client binding",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "aws-alb",
+    "PARTYLINE_ALB_SIGNER_ARN": "arn:aws:elasticloadbalancing:us-east-1:123456789012:loadbalancer/app/partyline/0123456789abcdef",
+    "PARTYLINE_AUTHZ_ALLOWED_DOMAINS": "example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "aws-alb requires PARTYLINE_ALB_ISSUER",
+    "aws-alb requires PARTYLINE_ALB_CLIENT_ID"
+  ]
+}

@@ -1,0 +1,9 @@
+{
+  "url": "https://partyline.example.eastus.azurecontainerapps.io",
+  "agentId": "alan_partyline_devin_1",
+  "auth": {
+    "provider": "azure",
+    "resource": "api://partyline",
+    "scope": "api://partyline/.default"
+  }
+}

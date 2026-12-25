@@ -1,0 +1,7 @@
+{
+  "owner": "alan",
+  "auth": {
+    "provider": "gcloud",
+    "audience": "123456789012-example.apps.googleusercontent.com"
+  }
+}

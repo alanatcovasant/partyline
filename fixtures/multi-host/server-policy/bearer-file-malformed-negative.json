@@ -1,0 +1,15 @@
+{
+  "name": "mounted bearer file content is validated when available",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS_FILE": "/run/secrets/partyline-bearers",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "has no token entries"
+  ],
+  "files": {
+    "/run/secrets/partyline-bearers": "# only comments\n\n"
+  }
+}

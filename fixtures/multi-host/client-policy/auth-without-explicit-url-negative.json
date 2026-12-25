@@ -1,0 +1,14 @@
+{
+  "user": {
+    "auth": {
+      "provider": "gcloud",
+      "audience": "123456789012-example.apps.googleusercontent.com"
+    }
+  },
+  "clone": {},
+  "urlExplicit": false,
+  "expect_valid": false,
+  "expect_errors": [
+    "auth block requires an explicitly configured effective URL"
+  ]
+}

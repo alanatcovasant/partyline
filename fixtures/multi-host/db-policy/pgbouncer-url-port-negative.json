@@ -1,0 +1,11 @@
+{
+  "name": "port 6432 in DATABASE_URL is intentionally prohibited",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "DATABASE_URL": "postgresql://u:p@azure-db.example.com:6432/partyline"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "port 6432 is prohibited"
+  ]
+}

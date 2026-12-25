@@ -1,0 +1,10 @@
+{
+  "name": "DATABASE_URL rejects malformed user percent encoding",
+  "env": {
+    "DATABASE_URL": "postgresql://bad%ZZuser:secret@db.example.com/partyline"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "malformed percent-encoding in user"
+  ]
+}

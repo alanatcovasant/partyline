@@ -1,0 +1,11 @@
+{
+  "name": "DATABASE_URL without a database name is invalid",
+  "env": {
+    "DATABASE_URL": "postgresql://u:p@db:5432",
+    "PGPASSWORD": "p"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "DATABASE_URL must include a database name"
+  ]
+}

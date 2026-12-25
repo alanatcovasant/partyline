@@ -1,0 +1,12 @@
+{
+  "name": "configured bearer token file missing at startup",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS_FILE": "/run/secrets/missing-partyline-bearers",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "bearer token file is missing or unreadable"
+  ]
+}

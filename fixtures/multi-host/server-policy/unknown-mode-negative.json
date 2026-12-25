@@ -1,0 +1,11 @@
+{
+  "name": "typo in auth mode fails closed",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc-token",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "unknown PARTYLINE_AUTH_MODE"
+  ]
+}

@@ -1,0 +1,15 @@
+{
+  "name": "DB token refresh margin must be positive",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret",
+    "PARTYLINE_DB_TOKEN_REFRESH_MARGIN_SECONDS": "0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "must be positive"
+  ]
+}

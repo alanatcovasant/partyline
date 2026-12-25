@@ -1,0 +1,13 @@
+{
+  "name": "GovCloud ALB signer partitions are outside the MVP key-endpoint contract",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "aws-alb",
+    "PARTYLINE_ALB_SIGNER_ARN": "arn:aws-us-gov:elasticloadbalancing:us-gov-west-1:123456789012:loadbalancer/app/partyline/0123456789abcdef",
+    "PARTYLINE_AUTHZ_ALLOWED_DOMAINS": "example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "must be an Application Load Balancer ARN"
+  ]
+}

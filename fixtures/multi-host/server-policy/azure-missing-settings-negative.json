@@ -1,0 +1,13 @@
+{
+  "name": "Azure EasyAuth mode missing issuer and audience",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "azure-easyauth",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "azure-easyauth requires PARTYLINE_AZURE_EASYAUTH_ISSUER",
+    "azure-easyauth requires PARTYLINE_AZURE_EASYAUTH_AUDIENCE"
+  ]
+}

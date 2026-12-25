@@ -1,0 +1,14 @@
+{
+  "name": "contradictory local and Databricks runtime signals fail closed",
+  "env": {
+    "DATABRICKS_APP_NAME": "mcp-covasant-partyline",
+    "DATABRICKS_APP_PORT": "8000",
+    "PARTYLINE_LOCAL": "true",
+    "APP_HOST": "0.0.0.0",
+    "DATABRICKS_APP_URL": "https://mcp-covasant-partyline-7405607474919121.1.azure.databricksapps.com"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_LOCAL conflicts"
+  ]
+}

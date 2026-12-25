@@ -1,29 +1,48 @@
 {
   "$schema": "http://json-schema.org/draft-07/schema#",
-  "title": "Partyline Clone Config",
-  "description": "Per-clone partyline configuration. Lives at .partyline/config.json (untracked). See https://github.com/alanatcovasant/covasant-partyline/issues/1",
+  "title": "Partyline Client Config",
+  "description": "Partyline client configuration for .partyline/config.json (per clone, untracked) and compatible user-level defaults in ~/.partyline/user.json. The optional auth object is the multi-host contract described in docs/adr/2026-12-21-multi-host-portability.md. Individual files are shape-validated independently; the resolver validates the effective merged clone+user configuration, including the requirement that auth accompanies an explicit URL.",
   "type": "object",
   "properties": {
+    "$schema": {
+      "type": "string",
+      "description": "Optional editor schema reference for hand-edited or generated configs. It is not required and current versions of partyline init may not write it."
+    },
     "url": {
       "type": "string",
-      "description": "Partyline server URL (e.g. https://mcp-covasant-partyline-<id>.azure.databricksapps.com)"
+      "description": "Partyline server base origin URL (for example https://mcp-covasant-partyline-<id>.azure.databricksapps.com). Only an optional trailing slash is allowed; reverse-proxy subpaths, query strings, fragments, and username/password userinfo are unsupported in the MVP.",
+      "not": {
+        "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#]*@"
+      },
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://[^/?#]+/?$"
     },
     "agentId": {
       "type": "string",
-      "description": "Default agent ID for this clone. Overridden per-process by PARTYLINE_AGENT_ID env var."
+      "description": "Default agent ID for this clone. Overridden per-process by PARTYLINE_AGENT_ID."
+    },
+    "agent_id": {
+      "type": "string",
+      "description": "Deprecated legacy spelling of agentId. Accepted for backward compatibility; new configs use agentId."
     },
     "repo": {
       "type": "string",
-      "description": "GitHub owner/repo slug for this clone (e.g. covasant/Aura). Keys the work-queue scope for work next; written by partyline init from the origin remote. Overridden by --repo or PARTYLINE_REPO."
+      "description": "GitHub owner/repo slug for this clone (for example covasant/Aura). Overridden by --repo or PARTYLINE_REPO."
     },
     "databricksProfile": {
       "type": "string",
       "default": "dev-eastus2",
-      "description": "Databricks CLI profile for token acquisition"
+      "description": "Legacy Databricks CLI profile for token acquisition. Kept for backward compatibility; new configs may use auth.profile."
+    },
+    "profile": {
+      "type": "string",
+      "description": "Legacy top-level Databricks profile spelling documented by the README and accepted by current clients. New Databricks configs use databricksProfile or auth.profile."
+    },
+    "auth": {
+      "$ref": "#/definitions/auth"
     },
     "owner": {
       "type": "string",
-      "description": "Canonical human owner for this seat, preferably the GitHub login. Copied from ~/.partyline/user.json by partyline init."
+      "description": "Canonical human owner for this seat, preferably the GitHub login."
     },
     "ownerEmail": {
       "type": "string",
@@ -39,7 +58,668 @@
         "type": "string"
       },
       "description": "Legacy handles/emails that should roll up to the same human owner."
+    },
+    "owner_email": {
+      "type": "string",
+      "description": "Deprecated snake-case spelling of ownerEmail accepted by current clients."
+    },
+    "owner_display_name": {
+      "type": "string",
+      "description": "Deprecated snake-case spelling of ownerDisplayName accepted by current clients."
+    },
+    "owner_aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Deprecated snake-case spelling of ownerAliases accepted by current clients."
+    },
+    "email": {
+      "type": "string",
+      "description": "Legacy user-level email key in ~/.partyline/user.json."
+    },
+    "displayName": {
+      "type": "string",
+      "description": "Legacy user-level display-name key in ~/.partyline/user.json."
+    },
+    "aliases": {
+      "type": "array",
+      "items": {
+        "type": "string"
+      },
+      "description": "Legacy user-level aliases key in ~/.partyline/user.json."
+    },
+    "host": {
+      "type": "string",
+      "description": "Legacy user-level Databricks workspace host key in ~/.partyline/user.json."
+    },
+    "metewrightUrl": {
+      "type": "string",
+      "description": "Optional legacy user-level Metewright service URL in ~/.partyline/user.json."
+    },
+    "teamsWebhookUrl": {
+      "type": "string",
+      "description": "Teams Workflow webhook URL used by partyline-teams. The query string is a secret; keep it only in untracked local config."
+    },
+    "metewrightToken": {
+      "type": "string",
+      "description": "Optional legacy Metewright API token. Prefer metewrightTokenEnv for secrets; never commit real token values."
+    },
+    "metewrightTokenEnv": {
+      "type": "string",
+      "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+      "description": "Optional environment variable NAME containing the Metewright API token."
     }
   },
-  "additionalProperties": false
+  "additionalProperties": false,
+  "allOf": [
+    {
+      "if": {
+        "properties": {
+          "auth": {
+            "properties": {
+              "provider": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          }
+        },
+        "required": [
+          "auth"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "url": {
+                "$ref": "#/definitions/loopbackUrl"
+              }
+            }
+          },
+          {
+            "properties": {
+              "auth": {
+                "properties": {
+                  "allowInsecureNonLoopback": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "allowInsecureNonLoopback"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    },
+    {
+      "if": {
+        "properties": {
+          "url": {
+            "pattern": "^[Hh][Tt][Tt][Pp]://"
+          },
+          "auth": {
+            "properties": {
+              "provider": {
+                "enum": [
+                  "databricks",
+                  "gcloud",
+                  "azure",
+                  "bearer",
+                  "exec"
+                ]
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          }
+        },
+        "required": [
+          "url",
+          "auth"
+        ]
+      },
+      "then": {
+        "anyOf": [
+          {
+            "properties": {
+              "url": {
+                "$ref": "#/definitions/loopbackUrl"
+              }
+            }
+          },
+          {
+            "properties": {
+              "auth": {
+                "properties": {
+                  "allowCleartext": {
+                    "const": true
+                  }
+                },
+                "required": [
+                  "allowCleartext"
+                ]
+              }
+            }
+          }
+        ]
+      }
+    }
+  ],
+  "definitions": {
+    "loopbackUrl": {
+      "type": "string",
+      "pattern": "^[Hh][Tt][Tt][Pp][Ss]?://(?:localhost|127\\.0\\.0\\.1|\\[::1\\])(?::[0-9]{1,5})?(?:[/?#]|$)",
+      "description": "Editor-level loopback URL approximation. Runtime validation must parse the URL authority rather than relying only on this regular expression."
+    },
+    "auth": {
+      "type": "object",
+      "description": "Provider-agnostic client authentication. When omitted, legacy resolution remains: loopback URL -> none; databricksProfile/profile or a *.databricksapps.com URL -> databricks; otherwise resolution fails closed.",
+      "additionalProperties": false,
+      "required": [
+        "provider"
+      ],
+      "properties": {
+        "provider": {
+          "type": "string",
+          "enum": [
+            "databricks",
+            "gcloud",
+            "azure",
+            "bearer",
+            "exec",
+            "none"
+          ],
+          "description": "Credential provider. AWS-hosted deployments normally use exec, bearer, or standard OIDC rather than a distinct AWS bearer type."
+        },
+        "profile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Databricks CLI profile for provider=databricks. Overrides legacy top-level databricksProfile/profile when both are present."
+        },
+        "audience": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Required for provider=gcloud. For direct Cloud Run IAP this is the configured OAuth client ID/audience, not the Cloud Run service URL; the service-URL form is only for non-IAP OIDC-pass-through deployments."
+        },
+        "impersonateServiceAccount": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Optional Google service account to impersonate when minting identity tokens."
+        },
+        "resource": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Azure resource identifier for provider=azure. Exactly one of resource or scope is required."
+        },
+        "scope": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Azure OAuth scope for provider=azure. Exactly one of resource or scope is required."
+        },
+        "tokenEnv": {
+          "type": "string",
+          "pattern": "^[A-Za-z_][A-Za-z0-9_]*$",
+          "default": "PARTYLINE_TOKEN",
+          "description": "Environment variable NAME containing a bearer token. Never store the token itself in config. Mutually exclusive with an explicit tokenFile key."
+        },
+        "tokenFile": {
+          "type": "string",
+          "minLength": 1,
+          "description": "Path to a bearer token file. Re-read on refresh so rotation does not require restarting watchers. Mutually exclusive with an explicit tokenEnv key."
+        },
+        "command": {
+          "type": "array",
+          "minItems": 1,
+          "items": {
+            "type": "string",
+            "minLength": 1
+          },
+          "description": "Required for provider=exec: credential-helper argv. The command writes a raw token or JSON containing access_token and optional expires_at metadata to stdout; the resolver uses a bounded timeout and never reads stdin."
+        },
+        "allowInsecureNonLoopback": {
+          "type": "boolean",
+          "default": false,
+          "description": "Explicit acknowledgement required before provider=none may target a non-loopback URL. This does not authorize cleartext credentialed transport."
+        },
+        "allowCleartext": {
+          "type": "boolean",
+          "default": false,
+          "description": "Explicit acknowledgement required before a credentialed provider may use cleartext http:// on a non-loopback URL. Intended only for controlled private-network testing."
+        }
+      },
+      "allOf": [
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "gcloud"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "required": [
+              "audience"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "azure"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "anyOf": [
+              {
+                "required": [
+                  "resource"
+                ]
+              },
+              {
+                "required": [
+                  "scope"
+                ]
+              }
+            ],
+            "not": {
+              "required": [
+                "resource",
+                "scope"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "exec"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "required": [
+              "command"
+            ]
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "bearer"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "required": [
+                "tokenEnv",
+                "tokenFile"
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "databricks"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "audience"
+                  ]
+                },
+                {
+                  "required": [
+                    "impersonateServiceAccount"
+                  ]
+                },
+                {
+                  "required": [
+                    "resource"
+                  ]
+                },
+                {
+                  "required": [
+                    "scope"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenEnv"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenFile"
+                  ]
+                },
+                {
+                  "required": [
+                    "command"
+                  ]
+                },
+                {
+                  "required": [
+                    "allowInsecureNonLoopback"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "gcloud"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "profile"
+                  ]
+                },
+                {
+                  "required": [
+                    "resource"
+                  ]
+                },
+                {
+                  "required": [
+                    "scope"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenEnv"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenFile"
+                  ]
+                },
+                {
+                  "required": [
+                    "command"
+                  ]
+                },
+                {
+                  "required": [
+                    "allowInsecureNonLoopback"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "azure"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "profile"
+                  ]
+                },
+                {
+                  "required": [
+                    "audience"
+                  ]
+                },
+                {
+                  "required": [
+                    "impersonateServiceAccount"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenEnv"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenFile"
+                  ]
+                },
+                {
+                  "required": [
+                    "command"
+                  ]
+                },
+                {
+                  "required": [
+                    "allowInsecureNonLoopback"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "bearer"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "profile"
+                  ]
+                },
+                {
+                  "required": [
+                    "audience"
+                  ]
+                },
+                {
+                  "required": [
+                    "impersonateServiceAccount"
+                  ]
+                },
+                {
+                  "required": [
+                    "resource"
+                  ]
+                },
+                {
+                  "required": [
+                    "scope"
+                  ]
+                },
+                {
+                  "required": [
+                    "command"
+                  ]
+                },
+                {
+                  "required": [
+                    "allowInsecureNonLoopback"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "exec"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "profile"
+                  ]
+                },
+                {
+                  "required": [
+                    "audience"
+                  ]
+                },
+                {
+                  "required": [
+                    "impersonateServiceAccount"
+                  ]
+                },
+                {
+                  "required": [
+                    "resource"
+                  ]
+                },
+                {
+                  "required": [
+                    "scope"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenEnv"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenFile"
+                  ]
+                },
+                {
+                  "required": [
+                    "allowInsecureNonLoopback"
+                  ]
+                }
+              ]
+            }
+          }
+        },
+        {
+          "if": {
+            "properties": {
+              "provider": {
+                "const": "none"
+              }
+            },
+            "required": [
+              "provider"
+            ]
+          },
+          "then": {
+            "not": {
+              "anyOf": [
+                {
+                  "required": [
+                    "profile"
+                  ]
+                },
+                {
+                  "required": [
+                    "audience"
+                  ]
+                },
+                {
+                  "required": [
+                    "impersonateServiceAccount"
+                  ]
+                },
+                {
+                  "required": [
+                    "resource"
+                  ]
+                },
+                {
+                  "required": [
+                    "scope"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenEnv"
+                  ]
+                },
+                {
+                  "required": [
+                    "tokenFile"
+                  ]
+                },
+                {
+                  "required": [
+                    "command"
+                  ]
+                },
+                {
+                  "required": [
+                    "allowCleartext"
+                  ]
+                }
+              ]
+            }
+          }
+        }
+      ]
+    }
+  }
 }

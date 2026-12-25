@@ -1,0 +1,14 @@
+{
+  "name": "authorization lists reject empty comma entries",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "oidc",
+    "PARTYLINE_OIDC_ISSUER": "https://issuer.example.com",
+    "PARTYLINE_OIDC_AUDIENCE": "partyline",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:a@example.com,",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS must not contain empty entries"
+  ]
+}

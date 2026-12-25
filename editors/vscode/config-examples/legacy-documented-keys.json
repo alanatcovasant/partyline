@@ -1,0 +1,6 @@
+{
+  "url": "https://mcp-covasant-partyline-7405607474919121.1.azure.databricksapps.com",
+  "profile": "dev-eastus2",
+  "agent_id": "alan_partyline_devin_1",
+  "teamsWebhookUrl": "https://prod-00.logic.azure.com/workflows/example?sig=redacted"
+}

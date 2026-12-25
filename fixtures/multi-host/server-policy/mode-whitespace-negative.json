@@ -1,0 +1,11 @@
+{
+  "name": "whitespace-only auth mode is invalid rather than silently auto-resolved",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "   ",
+    "APP_HOST": "127.0.0.1"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AUTH_MODE is set but empty"
+  ]
+}

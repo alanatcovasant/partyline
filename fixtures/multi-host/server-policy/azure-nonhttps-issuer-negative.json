@@ -1,0 +1,14 @@
+{
+  "name": "Azure EasyAuth issuer must be HTTPS",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "azure-easyauth",
+    "PARTYLINE_AZURE_EASYAUTH_ISSUER": "http://login.example.com",
+    "PARTYLINE_AZURE_EASYAUTH_AUDIENCE": "client-id",
+    "PARTYLINE_AUTHZ_ALLOWED_PRINCIPALS": "email:alan@example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PARTYLINE_AZURE_EASYAUTH_ISSUER must be an HTTPS URL"
+  ]
+}

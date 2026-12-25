@@ -1,0 +1,12 @@
+{
+  "name": "IAP mode missing audience",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "iap",
+    "PARTYLINE_AUTHZ_ALLOWED_DOMAINS": "example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "iap requires PARTYLINE_IAP_AUDIENCE"
+  ]
+}

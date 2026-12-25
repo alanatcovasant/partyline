@@ -1,0 +1,10 @@
+{
+  "name": "IAP signed-header mode with domain authorization",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "iap",
+    "PARTYLINE_IAP_AUDIENCE": "/projects/123456789/locations/us-central1/services/partyline",
+    "PARTYLINE_AUTHZ_ALLOWED_DOMAINS": "example.com",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": true
+}

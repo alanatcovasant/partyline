@@ -1,0 +1,11 @@
+{
+  "name": "conflicting duplicate sslmode settings are ambiguous",
+  "env": {
+    "DATABASE_URL": "postgresql://u:p@db:5432/partyline?sslmode=require",
+    "PGSSLMODE": "verify-full"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PGSSLMODE conflicts"
+  ]
+}

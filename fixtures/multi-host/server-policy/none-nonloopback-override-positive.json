@@ -1,0 +1,9 @@
+{
+  "name": "unauthenticated mode with explicit foot-gun override",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "none",
+    "APP_HOST": "0.0.0.0",
+    "PARTYLINE_ALLOW_UNAUTHENTICATED": "true"
+  },
+  "expect_valid": true
+}

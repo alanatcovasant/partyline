@@ -17,6 +17,7 @@ dev = [
     "pytest-asyncio",
     "httpx",
     "ruff",
+    "jsonschema>=4.23,<5",
     "psycopg[binary]>=3.2",
     "fastapi",
     "uvicorn",

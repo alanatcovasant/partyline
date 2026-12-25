@@ -1,0 +1,12 @@
+{
+  "name": "duplicate bearer token labels are startup errors",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "one:ab12cd34ef56gh78,one:ij90kl12mn34op56",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "duplicate bearer token label"
+  ]
+}

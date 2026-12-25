@@ -1,0 +1,15 @@
+{
+  "name": "PGSSLMODE must be a libpq enum value",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret",
+    "PGSSLMODE": "sometimes"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PGSSLMODE has an invalid value"
+  ]
+}

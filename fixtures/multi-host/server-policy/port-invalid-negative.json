@@ -1,0 +1,13 @@
+{
+  "name": "PORT must be an integer in TCP port range",
+  "env": {
+    "PARTYLINE_AUTH_MODE": "bearer",
+    "PARTYLINE_BEARER_TOKENS": "automation:ab12cd34ef56gh78",
+    "PORT": "not-a-port",
+    "APP_HOST": "0.0.0.0"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "PORT must be an integer"
+  ]
+}

@@ -1,0 +1,11 @@
+{
+  "name": "GCP IAM auth over direct verified TLS",
+  "env": {
+    "PARTYLINE_DB_AUTH": "gcp-iam",
+    "PGHOST": "10.1.2.3",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline-runtime@example-project.iam",
+    "PGSSLMODE": "verify-full"
+  },
+  "expect_valid": true
+}

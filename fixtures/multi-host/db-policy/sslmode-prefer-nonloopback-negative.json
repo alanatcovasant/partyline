@@ -1,0 +1,15 @@
+{
+  "name": "opportunistic PostgreSQL TLS off loopback fails closed",
+  "env": {
+    "PARTYLINE_DB_AUTH": "password",
+    "PGHOST": "db.internal",
+    "PGDATABASE": "partyline",
+    "PGUSER": "partyline",
+    "PGPASSWORD": "secret",
+    "PGSSLMODE": "prefer"
+  },
+  "expect_valid": false,
+  "expect_errors": [
+    "cleartext or opportunistic PostgreSQL transport"
+  ]
+}

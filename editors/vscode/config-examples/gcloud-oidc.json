@@ -1,0 +1,10 @@
+{
+  "url": "https://partyline-example-uc.a.run.app",
+  "agentId": "alan_partyline_devin_1",
+  "repo": "alanatcovasant/partyline",
+  "auth": {
+    "provider": "gcloud",
+    "audience": "123456789012-example.apps.googleusercontent.com",
+    "impersonateServiceAccount": "partyline-agent@example-project.iam.gserviceaccount.com"
+  }
+}
