@@ -36,6 +36,8 @@ variables:
   partyline_sp_app_id:
     description: applicationId of the example job's dedicated service principal (fed by deploy.sh after SCIM create); only bound as run_as in prod
     default: ""
+  partyline_budget_policy_id:
+    description: serverless budget policy id for Partyline cost attribution (required; fed by deploy.sh after scripts/provision_cost_attribution.py)
   presence_idle_seconds:
     description: Seconds since heartbeat before an agent is considered stale
     default: 86400

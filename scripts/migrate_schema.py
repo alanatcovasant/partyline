@@ -55,7 +55,7 @@ def _resolve() -> tuple[str, dict, str | None]:
     from databricks.sdk import WorkspaceClient
 
     endpoint = os.environ.get("ENDPOINT_NAME", DEFAULT_ENDPOINT)
-    w = WorkspaceClient()
+    w = WorkspaceClient(product="partyline", product_version="0.0.0")
     ep = w.postgres.get_endpoint(name=endpoint)
     host = ep.status.hosts.host
     user = w.current_user.me().user_name  # the deploying user = table owner

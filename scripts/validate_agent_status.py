@@ -97,7 +97,7 @@ def db_connect():
     else:
         from databricks.sdk import WorkspaceClient
 
-        w = WorkspaceClient(profile=PROFILE)
+        w = WorkspaceClient(profile=PROFILE, product="partyline", product_version="0.0.0")
         ep = w.postgres.get_endpoint(name=ENDPOINT)
         host = ep.status.hosts.host
         me = w.current_user.me().user_name

@@ -44,7 +44,7 @@ def main() -> None:
     sp_app_id = os.getenv("PARTYLINE_SP_APP_ID")
     if not sp_app_id:
         sys.exit("PARTYLINE_SP_APP_ID is required")
-    w = WorkspaceClient()
+    w = WorkspaceClient(product="partyline", product_version="0.0.0")
     grant(w, app_name, sp_app_id)
     print(f"[ok] granted CAN_USE on {app_name} to SP {sp_app_id}")
 

@@ -8,8 +8,12 @@ resources:
       name: partyline_retention
 
       tags:
-        product: partyline
-        activity: retention
+        party_product: partyline
+        party_activity: partyline_retention
+
+      # Attaches the Partyline serverless budget policy so any retention compute is
+      # attributed with partyline billing tags rather than only job metadata.
+      budget_policy_id: ${var.partyline_budget_policy_id}
 
       trigger:
         periodic:

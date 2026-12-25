@@ -115,7 +115,7 @@ def ensure_secret_scope(
 
 
 def main() -> None:
-    w = WorkspaceClient()
+    w = WorkspaceClient(product="partyline", product_version="0.0.0")
     app_id = resolve_or_create_sp(w, DISPLAY_NAME)
     numeric_id = ensure_workspace_sp(w, app_id, DISPLAY_NAME)
     secret = mint_fresh_secret(w, numeric_id, SECRET_LIFETIME_SECONDS)

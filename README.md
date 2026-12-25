@@ -126,6 +126,9 @@ databricks.yml                         # bundle root (targets: dev, prod)
 deploy.sh                              # one-command deploy: provision + build + deploy
 scripts/
   provision_lakebase.py                # idempotent Lakebase project/branch/endpoint + UC catalog
+  provision_cost_attribution.py        # partyline budget policy, USE grants, Lakebase tags
+  validate_cost_attribution.py         # deployed positive/negative cost-tag validation
+  report_partyline_costs.py            # system.billing usage/cost-driver report
 resources/
   covasant_partyline_app.app.yml       # the App resource (+ Lakebase binding, permissions)
   retention_job.job.yml                # daily retention job (archive then prune)
@@ -311,21 +314,53 @@ Fully automated, no manual provisioning steps — one command:
 
 ```bash
 ./deploy.sh dev-eastus2 dev-eastus2   # [profile] [target]
-databricks bundle run covasant_partyline -t dev-eastus2 --profile dev-eastus2   # start it
+
+# If you only need to restart an already-deployed app, pass the same required variable:
+databricks bundle run covasant_partyline -t dev-eastus2 --profile dev-eastus2 \
+  --var="partyline_budget_policy_id=<partyline-policy-id>"
 ```
 
-`deploy.sh` does three things:
+`deploy.sh` is idempotent and end-to-end: it provisions Lakebase, migrates owner-only
+schema DDL, builds the SPA/extension/client artifacts, provisions the example-job service
+principal, provisions cost attribution, deploys the bundle, restarts the app, and reconciles
+post-deploy grants. The bundle deploy attaches the app to the branch, which provisions the
+app service principal's Postgres role and injects the `PG*` vars; `ENDPOINT_NAME` is wired
+via the app config. On first boot the app creates its own `partyline` schema and tables
+(`app/db.py`) — the SP has CREATE on the database but not on `public`.
 
-1. **Provisions Lakebase** — `scripts/provision_lakebase.py` idempotently creates the
-   autoscale project/branch/endpoint (`projects/partyline/branches/production/endpoints/primary`)
-   if missing, via the `w.postgres` SDK. This runs *before* deploy because the app's bundle
-   binding requires the branch to already exist, and the autoscale resources are not yet
-   bundle-managed in the installed CLI.
-2. **Builds the ops SPA** (its `dist/` is force-synced by the bundle).
-3. **Deploys the bundle** — the app binds to the branch, which provisions the app service
-   principal's Postgres role and injects the `PG*` vars; `ENDPOINT_NAME` is wired via the
-   app config. On first boot the app creates its own `partyline` schema and tables
-   (`app/db.py`) — the SP has CREATE on the database but not on `public`.
+### Cost attribution and reporting
+
+Server-side cost attribution is part of deployment, not an optional manual step. The
+provisioner creates or reconciles one account-level serverless budget policy named
+`partyline` with the strict party-prefixed tag `party_product=partyline`, grants USE to
+the runtime principals, and tags the Lakebase project. The bundle then attaches that
+policy to the app and both serverless jobs; the jobs also carry strict party-prefixed
+metadata (`party_product=partyline`, `party_activity=partyline_<activity>`).
+`partyline_budget_policy_id` is deliberately a required bundle variable: use `deploy.sh`
+(or pass `--var` explicitly) so a hand-run bundle deploy fails fast instead of silently
+dropping attribution. The account-policy API is account-scoped, so the provisioner discovers
+an account-console profile for the workspace's account in `~/.databrickscfg` (override with
+`PARTYLINE_ACCOUNT_PROFILE`) and needs permission to manage budget policies/grants. Tags
+apply only to usage started after attachment and appear in `system.billing.usage` after the
+normal billing-ingestion lag; historical rows keep the tags they had at the time.
+
+Validate the deployed state — including positive attachment checks and negative checks that
+the shared `aura-platform` policy/empty-or-Aura tags are gone — with:
+
+```bash
+python scripts/validate_cost_attribution.py --profile dev-eastus2 --policy-id <partyline-policy-id>
+
+# After billing ingestion catches up, also prove the rows carry the policy:
+python scripts/validate_cost_attribution.py --profile dev-eastus2 --policy-id <partyline-policy-id> \
+  --warehouse-id <sql-warehouse-id> --billing-since <utc-timestamp-of-attachment>
+```
+
+Report the major server-side cost drivers from `system.billing.usage` with:
+
+```bash
+python scripts/report_partyline_costs.py --profile dev-eastus2 \
+  --warehouse-id <sql-warehouse-id> --days 30
+```
 
 ## Client package (`covasant-partyline`)
 
@@ -635,7 +670,8 @@ client wheel to install).
 
 Run it:
 
-    databricks bundle run example_progress_job -t dev-eastus2 --profile dev-eastus2
+    databricks bundle run example_progress_job -t dev-eastus2 --profile dev-eastus2 \
+      --var="partyline_budget_policy_id=<partyline-policy-id>"
 
 | Parameter | Default | Purpose |
 |---|---|---|
