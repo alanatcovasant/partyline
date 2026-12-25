@@ -18,8 +18,8 @@
 #          can read neither the database nor the secret.
 #
 # Dev shape and its limits:
-#   - DB auth is PARTYLINE_DB_AUTH=password, password from Secret Manager. Cloud SQL IAM (gcp-iam)
-#     is #119; the app refuses gcp-iam until it lands.
+#   - DB auth is PARTYLINE_DB_AUTH=password, password from Secret Manager. The app also serves
+#     gcp-iam (#126); this script moves to it once the instance flag and IAM database user exist.
 #   - Ingress is IAM-only (--no-allow-unauthenticated): only principals with run.invoker can call it.
 #     App-level auth is #117 and is not built, so do not widen access before #117 lands.
 #   - Scaling is manual --scaling=1, not min/max instances (ADR Decision 2).

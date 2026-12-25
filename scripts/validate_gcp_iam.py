@@ -15,7 +15,7 @@ by the app:
       gcloud sql users create <name> --instance=<instance> --type=cloud_iam_service_account
     (PGUSER must be the name it reports)
   - roles/cloudsql.instanceUser on the service account, for cloudsql.instances.login
-    (roles/cloudsql.client alone is not enough for IAM login; #125's bootstrap does not grant it yet)
+    (roles/cloudsql.client alone is not enough for IAM login; scripts/bootstrap_iam_dev.sh grants both)
   - database privileges for that IAM user (granted by the owner role, as with the app role)
 
 Env for --live: PGHOST (an IP or hostname reachable from this machine, or a /cloudsql socket
