@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { splitRoster } from "./agentRoster";
+import {
+  countWorkStatuses,
+  filterByWorkStatus,
+  splitRoster,
+  workStatusIssueHref,
+  type WorkStatusFilter,
+} from "./agentRoster";
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
 import { SprintLedger } from "./SprintLedger";
@@ -44,6 +50,12 @@ type Agent = {
   /** live|idle|stale from the server (presence.classify). Absent on older servers —
    *  treated as active so a row is never silently hidden. */
   status?: string | null;
+  /** Agent-declared operational capacity (#121), deliberately separate from the
+   *  heartbeat-derived `status` above. Null means the agent has never declared one. */
+  work_status?: string | null;
+  work_status_note?: string | null;
+  work_status_issue_ref?: string | null;
+  work_status_updated_at?: string | null;
   reading?: boolean;
   read_age_seconds?: number | null;
   /** Client-pushed AI-subscription quota: server-rendered one-liner + freshness. */
@@ -1209,6 +1221,7 @@ export function App() {
   // registered". agents stays the active-only list for Compose/Overview/ProgressBoard.
   const [roster, setRoster] = useState<Agent[]>([]);
   const [showAllAgents, setShowAllAgents] = useState(false);
+  const [agentWorkFilter, setAgentWorkFilter] = useState<WorkStatusFilter>("all");
   const [claims, setClaims] = useState<Claim[]>([]);
   const [seats, setSeats] = useState<Seat[]>([]);
   const [subscriptions, setSubscriptions] = useState<EventSubscription[]>([]);
@@ -1234,6 +1247,15 @@ export function App() {
   });
   const lastId = useRef(0);
   const seeded = useRef(false);
+
+  const refreshAgents = useCallback(() => {
+    getJSON<Agent[]>("/api/agents?include_stale=true").then(rows => {
+      setRoster(rows);
+      const { active } = splitRoster(rows);
+      setAgents(active.sort((a, b) =>
+        a.agent_id.localeCompare(b.agent_id, "en", { numeric: true, sensitivity: "base" }) || a.agent_id.localeCompare(b.agent_id, "en")));
+    }).catch(() => {});
+  }, []);
 
   // Pull messages newer than our cursor and append. Dedupes by id so the SSE push and
   // the poll (below) can both call this without double-appending, and advances the cursor
@@ -1274,12 +1296,7 @@ export function App() {
     const refresh = () => {
       refreshProgress();
       pullNew(); // self-heal: tail messages even if the SSE push never reaches the browser
-      getJSON<Agent[]>("/api/agents?include_stale=true").then(rows => {
-        setRoster(rows);
-        const { active } = splitRoster(rows);
-        setAgents(active.sort((a, b) =>
-          a.agent_id.localeCompare(b.agent_id, "en", { numeric: true, sensitivity: "base" }) || a.agent_id.localeCompare(b.agent_id, "en")));
-      }).catch(() => {});
+      refreshAgents();
       getJSON<Claim[]>("/api/claims").then(setClaims).catch(() => {});
       getJSON<Seat[]>("/api/seats").then(setSeats).catch(() => {});
       getJSON<EventSubscription[]>("/api/subscriptions?status=active").then(setSubscriptions).catch(() => {});
@@ -1329,7 +1346,7 @@ export function App() {
       window.clearInterval(timer);
       document.removeEventListener("visibilitychange", arm);
     };
-  }, [pullNew, pollMs]);
+  }, [pullNew, pollMs, refreshAgents]);
 
   // 1s tick so "Xs ago" ages stay live between polls.
   useEffect(() => {
@@ -1345,12 +1362,18 @@ export function App() {
       setConnected(false);
       setSseReconnects((n) => n + 1);
     };
-    es.onmessage = () => {
+    es.onmessage = (event) => {
       setLastEventAt(Date.now());
       pullNew();
+      try {
+        const payload = JSON.parse(event.data) as { type?: string };
+        if (payload.type === "agent_status") refreshAgents();
+      } catch {
+        /* keep-alive/non-JSON payloads carry no roster update */
+      }
     };
     return () => es.close();
-  }, [pullNew]);
+  }, [pullNew, refreshAgents]);
 
   // Append each successful metrics fetch to the trend buffer. The 4s guard dedupes the
   // double refresh that fires when a hidden tab becomes visible again (arm() runs once,
@@ -1383,13 +1406,18 @@ export function App() {
   // Agent panel: the roster is complete (include_stale); the visible trim is client-side
   // and labelled in the header, so "not shown" never reads as "not registered".
   const staleAgents = useMemo(() => splitRoster(roster).stale, [roster]);
-  const shownAgents = useMemo(() => {
+  const rosterCohort = useMemo(() => {
     if (!showAllAgents) return agents;
     const staleByRecency = [...staleAgents].sort(
       (a, b) => new Date(b.last_heartbeat).getTime() - new Date(a.last_heartbeat).getTime()
     );
     return [...agents, ...staleByRecency];
   }, [showAllAgents, agents, staleAgents]);
+  const workStatusCounts = useMemo(() => countWorkStatuses(rosterCohort), [rosterCohort]);
+  const shownAgents = useMemo(
+    () => filterByWorkStatus(rosterCohort, agentWorkFilter),
+    [rosterCohort, agentWorkFilter],
+  );
 
   return (
     <div className="wrap">
@@ -1719,6 +1747,40 @@ export function App() {
                   </button>
                 )}
               </h2>
+              <div
+                className="agent-work-filters"
+                aria-label="Filter agents by declared work status"
+                title={workStatusCounts.undeclared ? `${workStatusCounts.undeclared} agent(s) have not declared a work status` : "Filter by declared work status"}
+              >
+                <button
+                  type="button"
+                  className={`badge-pill agent-work-filter ${agentWorkFilter === "all" ? "active" : ""}`}
+                  onClick={() => setAgentWorkFilter("all")}
+                >
+                  All ({rosterCohort.length})
+                </button>
+                <button
+                  type="button"
+                  className={`badge-pill agent-work-filter pill-valid ${agentWorkFilter === "available" ? "active" : ""}`}
+                  onClick={() => setAgentWorkFilter("available")}
+                >
+                  Available ({workStatusCounts.available})
+                </button>
+                <button
+                  type="button"
+                  className={`badge-pill agent-work-filter pill-inconcl ${agentWorkFilter === "busy" ? "active" : ""}`}
+                  onClick={() => setAgentWorkFilter("busy")}
+                >
+                  Busy ({workStatusCounts.busy})
+                </button>
+                <button
+                  type="button"
+                  className={`badge-pill agent-work-filter pill-fail ${agentWorkFilter === "blocked" ? "active" : ""}`}
+                  onClick={() => setAgentWorkFilter("blocked")}
+                >
+                  Blocked ({workStatusCounts.blocked})
+                </button>
+              </div>
               <table className="agent-grid">
                 <thead>
                   <tr>
@@ -1733,6 +1795,13 @@ export function App() {
                     const ageSec = Math.floor((nowMs - new Date(a.last_heartbeat).getTime()) / 1000);
                     const online = ageSec < ONLINE_WITHIN_SECS;
                     const agentWatches = subscriptions.filter((s) => s.agent_id === a.agent_id);
+                    const declaredWorkStatus =
+                      a.work_status === "available" || a.work_status === "busy" ||
+                      a.work_status === "blocked" || a.work_status === "away"
+                        ? a.work_status
+                        : null;
+                    const workStatusLabel = declaredWorkStatus || "undeclared";
+                    const workIssueHref = workStatusIssueHref(a.work_status_issue_ref);
                     return (
                       <tr key={a.agent_id} className={a.status === "stale" ? "stale" : undefined}>
                         <td>
@@ -1751,12 +1820,35 @@ export function App() {
                               reading
                             </span>
                           )}
+                          <span
+                            className={`work-pill work-${workStatusLabel}`}
+                            title={[
+                              `${workStatusLabel} work status`,
+                              a.work_status_note ? `note: ${a.work_status_note}` : null,
+                              a.work_status_issue_ref ? `issue: ${a.work_status_issue_ref}` : null,
+                              a.work_status_updated_at ? `updated ${new Date(a.work_status_updated_at).toLocaleString()}` : "never declared",
+                            ].filter(Boolean).join(" · ")}
+                          >
+                            {workStatusLabel}
+                          </span>
                           {a.repo && (
                             <span className="muted"> {a.repo}{a.branch ? `@${a.branch}` : ""}</span>
                           )}
                           {(a.harness || a.model) && (
                             <div className="muted" title="harness / model">
                               {[a.harness, a.model].filter(Boolean).join(" · ")}
+                            </div>
+                          )}
+                          {(a.work_status_note || a.work_status_issue_ref) && (
+                            <div className="work-status-detail">
+                              {a.work_status_issue_ref && (
+                                workIssueHref ? (
+                                  <a href={workIssueHref} target="_blank" rel="noopener">
+                                    {a.work_status_issue_ref}
+                                  </a>
+                                ) : <code>{a.work_status_issue_ref}</code>
+                              )}
+                              {a.work_status_note && <span>{a.work_status_note}</span>}
                             </div>
                           )}
                           {a.quota_summary && (
@@ -1802,7 +1894,11 @@ export function App() {
                     );
                   })}
                   {!shownAgents.length && (
-                    <tr><td colSpan={4} className="muted">{showAllAgents ? "None registered." : "None active."}</td></tr>
+                    <tr><td colSpan={4} className="muted">
+                      {agentWorkFilter !== "all"
+                        ? `No agents currently declared ${agentWorkFilter}.`
+                        : showAllAgents ? "None registered." : "None active."}
+                    </td></tr>
                   )}
                 </tbody>
               </table>

@@ -20,6 +20,7 @@ class ProgressUpdate(BaseModel):
     issue_ref: str | None = Field(None, max_length=2000)
     seat_id: str | None = Field(None, max_length=200)
     next_action: str | None = Field(None, max_length=500)  # what a resuming agent should do first
+    keep_status: bool = False  # do not apply the automatic agent work-status transition
 
     @field_validator("folder", "summary", "agent_id", mode="before")
     @classmethod
@@ -100,6 +101,15 @@ def record(body: ProgressUpdate, author: str | None = None) -> dict:
             VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s) RETURNING *""",
             (operation_id, task_id_value, body.folder, body.agent_id, body.status, body.summary,
              body.details, author, Jsonb({**fields, "task_id": task_id}))).fetchone()
+        if not body.keep_status:
+            if body.status == "started":
+                db._set_agent_work_status_conn(
+                    conn, body.agent_id, "busy", body.summary, body.issue_ref, seat_id=body.seat_id)
+            elif body.status == "blocked":
+                db._set_agent_work_status_conn(
+                    conn, body.agent_id, "blocked", body.summary, body.issue_ref, seat_id=body.seat_id)
+            elif body.status in {"done", "cancelled"}:
+                db._auto_available_if_idle_conn(conn, body.agent_id, seat_id=body.seat_id)
         conn.commit()
         return {k: v for k, v in row.items() if k != "request"}
 
