@@ -77,7 +77,7 @@ async def test_read_cursor_survives_going_stale(client):
 
 async def test_idle_sits_between_live_and_stale(client):
     await _register(client, "pres_idle")
-    _age("pres_idle", 1800)  # 30m: past live (5m), inside idle (1h)
+    _age("pres_idle", 1800)  # 30m: past live (5m), inside idle (1d)
     rows = (await client.get("/api/agents?include_stale=true")).json()
     assert _find(rows, "pres_idle")["status"] == "idle"
 

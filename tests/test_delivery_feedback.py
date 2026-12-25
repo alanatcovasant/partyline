@@ -104,12 +104,12 @@ async def test_override_allows_addressing_a_session_that_has_not_started(client)
 async def test_stale_recipient_warns_the_sender_at_write_time(client):
     await _register(client, "dlv_sender")
     await _register(client, "dlv_stale")
-    _age_heartbeat("dlv_stale", 68400)
+    _age_heartbeat("dlv_stale", 90000)  # 25h, beyond the one-day default
 
     body = (await _post(client, "dlv_sender", recipient="dlv_stale", payload="hello?")).json()
 
     assert body["recipient_presence"]["status"] == "stale"
-    assert body["recipient_presence"]["heartbeat_age_seconds"] >= 68000
+    assert body["recipient_presence"]["heartbeat_age_seconds"] >= 89900
     warning = " ".join(body["delivery_warnings"])
     assert "dlv_stale" in warning
     # The write IS durable; a warning implying loss would push senders into pointless resends.

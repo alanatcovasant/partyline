@@ -148,7 +148,7 @@ def test_github_failure_never_raises_and_is_reported_as_unprojected():
 
 def test_claim_issue_cli_projects_only_when_asked_and_never_blocks(monkeypatch, tmp_path, capsys):
     seen = []
-    monkeypatch.setattr(cli, "_request", lambda *a: {"claimed": True})
+    monkeypatch.setattr(cli, "_request", lambda *a: {"acquired": True})
     monkeypatch.setattr(ghclaim, "project_claim",
                         lambda gh, ref, seat, folder, branch, **kw: seen.append((ref, seat, folder)) or
                         {"ref": ref, "written": ["comment created"], "warnings": ["unprojected: boom"]})
