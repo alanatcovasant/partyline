@@ -470,8 +470,55 @@ def cmd_gh_claim_show(a: argparse.Namespace) -> None:
     _print(state)
 
 
+def cmd_status(a: argparse.Namespace) -> None:
+    """Set or inspect the agent-declared operational work status (#121)."""
+    agent = resolve_agent_id(a.agent_id)
+    if not agent:
+        raise SystemExit("status: no agent identity; pass --agent, set PARTYLINE_AGENT_ID, or run partyline init")
+    quoted = urllib.parse.quote(agent)
+    if a.state:
+        _print(
+            _request(
+                "PATCH",
+                a.url,
+                f"/api/agents/{quoted}/status",
+                {"work_status": a.state, "note": a.note, "issue_ref": a.issue},
+            )
+        )
+        return
+    rows = _request("GET", a.url, "/api/agents?include_stale=true")
+    row = next((r for r in rows if r.get("agent_id") == agent), None)
+    if row is None:
+        raise SystemExit(f"status: agent {agent!r} is not registered")
+    _print(row)
+
+
 def cmd_agents(a: argparse.Namespace) -> None:
-    _print(_request("GET", a.url, "/api/agents" + ("?include_stale=true" if a.all else "")))
+    params: dict[str, str] = {}
+    if a.all:
+        params["include_stale"] = "true"
+    statuses: list[str] = []
+    if a.status:
+        statuses.extend(x.strip().lower() for x in a.status.split(",") if x.strip())
+    for flag, value in (
+        (a.available, "available"),
+        (a.busy, "busy"),
+        (a.blocked, "blocked"),
+        (a.away, "away"),
+    ):
+        if flag and value not in statuses:
+            statuses.append(value)
+    if statuses:
+        # Preserve order while deduplicating comma input and shorthand flags.
+        params["work_status"] = ",".join(dict.fromkeys(statuses))
+    if a.repo:
+        params["repo"] = a.repo
+    if a.owner:
+        params["owner"] = a.owner
+    if a.reading:
+        params["only_reading"] = "true"
+    qs = urllib.parse.urlencode(params)
+    _print(_request("GET", a.url, "/api/agents" + ("?" + qs if qs else "")))
 
 
 def cmd_claims(a: argparse.Namespace) -> None:
@@ -988,6 +1035,18 @@ def build_parser() -> argparse.ArgumentParser:
     sp.set_defaults(func=cmd_set_runtime)
 
     sp = sub.add_parser(
+        "status",
+        help="Set or inspect this agent's operational work status (available/busy/blocked/away)",
+    )
+    sp.add_argument("state", nargs="?", choices=["available", "busy", "blocked", "away"],
+                    help="New work status; omit to print the current agent row")
+    sp.add_argument("note", nargs="?", help="Concise reason or current focus (quote multi-word notes)")
+    sp.add_argument("--agent", dest="agent_id",
+                    help="Agent id (default: PARTYLINE_AGENT_ID or .partyline/config.json)")
+    sp.add_argument("--issue", help="Active/blocking issue ref, e.g. owner/repo#N")
+    sp.set_defaults(func=cmd_status)
+
+    sp = sub.add_parser(
         "quota",
         help="Report this client's AI-subscription quota (collects via local metewright, "
              "or --subscription for a manual label) and store it on the agent row",
@@ -1091,13 +1150,21 @@ def build_parser() -> argparse.ArgumentParser:
     gp.add_argument("--agent-id", help="Your seat, to tell your own claim from a foreign one")
     gp.set_defaults(func=cmd_gh_claim_show)
 
-    sp = sub.add_parser("agents", help="List agents with presence (live/idle/stale)")
+    sp = sub.add_parser("agents", help="List agents with presence and work-status filters")
     sp.add_argument(
         "--all",
         action="store_true",
         help="Include stale agents. Nothing is ever deleted, so this answers "
         "'does this id exist at all' — which the trimmed list cannot.",
     )
+    sp.add_argument("--status", help="Filter work_status (one value or comma-separated: available,busy,blocked,away)")
+    sp.add_argument("--available", action="store_true", help="Shorthand for --status available")
+    sp.add_argument("--busy", action="store_true", help="Shorthand for --status busy")
+    sp.add_argument("--blocked", action="store_true", help="Shorthand for --status blocked")
+    sp.add_argument("--away", action="store_true", help="Shorthand for --status away")
+    sp.add_argument("--repo", help="Filter by repo slug")
+    sp.add_argument("--owner", help="Filter by human owner")
+    sp.add_argument("--reading", action="store_true", help="Require a recent read cursor")
     sp.set_defaults(func=cmd_agents)
     sub.add_parser("claims", help="List active claims").set_defaults(func=cmd_claims)
 

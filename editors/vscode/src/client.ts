@@ -34,6 +34,11 @@ export interface PartylineAgent {
   last_heartbeat: string;
   last_status?: string | null;
   last_status_at?: string | null;
+  /** Agent-declared operational capacity (#121), distinct from heartbeat presence. */
+  work_status?: string | null;
+  work_status_note?: string | null;
+  work_status_issue_ref?: string | null;
+  work_status_updated_at?: string | null;
 }
 
 export interface PartylineClaim {
@@ -229,7 +234,13 @@ export class PartylineClient {
           const data = line.slice(5).trim();
           if (!data || data === "{}") { continue; }
           try {
-            const msg = JSON.parse(data) as PartylineMessage;
+            const msg = JSON.parse(data) as PartylineMessage & { type?: string };
+            if (msg.type === "agent_status") {
+              // Roster-only status writes have no message id; refresh the roster instead
+              // of waiting up to one poll interval for the badge to move.
+              void this.pollAgentsAndClaims();
+              continue;
+            }
             if (msg.id) {
               this._unreadCount++;
               for (const h of this.messageHandlers) { h(msg); }

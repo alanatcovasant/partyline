@@ -71,14 +71,14 @@ async def record_progress(folder: str, agent_id: str, status: str, summary: str,
                           task_id: str | None = None, details: str | None = None,
                           workstream: str | None = None, workdir: str | None = None,
                           branch: str | None = None, issue_ref: str | None = None,
-                          operation_id: str | None = None) -> dict:
+                          operation_id: str | None = None, keep_status: bool = False) -> dict:
     """Track folder work. queued adds backlog, started starts work; progress/blocked/done
     update its current task or an explicit task_id. History is retained after completion.
     This records status only and does not acquire or transfer coordination claims.
     """
     fields = dict(folder=folder, agent_id=agent_id, status=status, summary=summary,
                   task_id=task_id, details=details, workstream=workstream,
-                  workdir=workdir, branch=branch, issue_ref=issue_ref)
+                  workdir=workdir, branch=branch, issue_ref=issue_ref, keep_status=keep_status)
     if operation_id:
         fields["operation_id"] = operation_id
     try:
@@ -185,6 +185,35 @@ async def update_agent_runtime(
         return {"error": f"Unknown agent_id: {agent_id}"}
     log.info("update_agent_runtime OK agent_id=%s fields=%s", agent_id, sorted(kw))
     return row
+
+
+@mcp.tool()
+async def set_agent_status(
+    agent_id: str,
+    work_status: str,
+    note: str | None = None,
+    issue_ref: str | None = None,
+) -> dict:
+    """Set this agent's operational capacity: available, busy, blocked, or away.
+
+    This is separate from heartbeat presence (`status`: live/idle/stale). Use note for a
+    concise reason/current focus and issue_ref as owner/repo#N. Omitting note or issue_ref
+    clears that context. Unknown agent ids and invalid statuses return an error dict.
+    """
+    try:
+        row = await run_in_threadpool(
+            db.update_agent_work_status,
+            agent_id,
+            work_status,
+            note,
+            issue_ref,
+        )
+    except ValueError as exc:
+        return {"error": str(exc)}
+    if row is None:
+        return {"error": f"Unknown agent_id: {agent_id}"}
+    log.info("set_agent_status OK agent_id=%s work_status=%s", agent_id, row.get("work_status"))
+    return db._classify_row(row)
 
 
 @mcp.tool()
@@ -473,19 +502,38 @@ async def release_resource(agent_id: str, repo: str, resource_path: str, branch:
 
 
 @mcp.tool()
-async def list_agents(active_within_seconds: int | None = None, include_stale: bool = False) -> list[dict]:
-    """List agents with presence labels.
+async def list_agents(
+    active_within_seconds: int | None = None,
+    include_stale: bool = False,
+    work_status: str | None = None,
+    repo: str | None = None,
+    owner: str | None = None,
+    only_reading: bool = False,
+) -> list[dict]:
+    """List agents with presence and optional operational-capacity filters.
 
-    Each row carries `status` (live|idle|stale, from the heartbeat) and `reading` (from
-    the read cursor) — an agent can be live and still not reading, which is when your
-    message waits. Pass include_stale=true to see every agent ever registered; use that
-    to tell "not listening right now" from "no such agent", which the filtered list can't.
+    Each row carries `status` (live|idle|stale, from the heartbeat), `reading` (from the
+    read cursor), and work_status (`available|busy|blocked|away`, null when undeclared).
+    Pass work_status='available' (or comma-separated states) to find capacity; stale
+    sessions are excluded unless include_stale=true. repo/owner filter exactly
+    (case-insensitive), and only_reading=true requires a recent read cursor.
     """
     log.info(
-        "list_agents active_within_seconds=%s include_stale=%s",
-        active_within_seconds, include_stale,
+        "list_agents active_within_seconds=%s include_stale=%s work_status=%s",
+        active_within_seconds, include_stale, work_status,
     )
-    rows = await run_in_threadpool(db.list_agents, active_within_seconds, include_stale)
+    try:
+        rows = await run_in_threadpool(
+            db.list_agents,
+            active_within_seconds,
+            include_stale,
+            work_status=work_status,
+            repo=repo,
+            owner=owner,
+            only_reading=only_reading,
+        )
+    except ValueError as exc:
+        return [{"error": str(exc)}]
     log.info("list_agents OK returned=%s", len(rows))
     return rows
 

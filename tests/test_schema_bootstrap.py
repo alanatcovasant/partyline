@@ -109,6 +109,16 @@ def test_migrations_add_three_clock_columns():
     assert "SET received_at = created_at" in joined
 
 
+def test_migrations_add_agent_work_status_columns_and_index():
+    from app.db import _MIGRATIONS
+    joined = " ".join(" ".join(m.split()) for m in _MIGRATIONS)
+    for column in ("work_status TEXT", "work_status_note TEXT", "work_status_issue_ref TEXT",
+                   "work_status_updated_at TIMESTAMPTZ"):
+        assert f"ALTER TABLE agents ADD COLUMN IF NOT EXISTS {column}" in joined
+    assert ("CREATE INDEX IF NOT EXISTS idx_agents_work_status ON agents "
+            "(work_status, last_heartbeat DESC)") in joined
+
+
 def test_schema_split_produces_only_valid_statements():
     # A semicolon inside an _SCHEMA comment would corrupt _SCHEMA.split(";"),
     # truncating a CREATE TABLE mid-comment and yielding garbage fragments that

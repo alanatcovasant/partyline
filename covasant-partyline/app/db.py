@@ -314,7 +314,13 @@ CREATE TABLE IF NOT EXISTS agents (
     harness        TEXT,
     model          TEXT,
     registered_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
-    last_heartbeat TIMESTAMPTZ NOT NULL DEFAULT now()
+    last_heartbeat TIMESTAMPTZ NOT NULL DEFAULT now(),
+    -- Operational capacity declared by the agent, distinct from heartbeat presence.
+    -- Null means undeclared, never a fabricated available or busy state.
+    work_status TEXT,
+    work_status_note TEXT,
+    work_status_issue_ref TEXT,
+    work_status_updated_at TIMESTAMPTZ
 );
 
 CREATE TABLE IF NOT EXISTS owner_aliases (
@@ -786,6 +792,15 @@ _MIGRATIONS = [
     "ALTER TABLE sprint_items ADD COLUMN IF NOT EXISTS carried_from_sprint INTEGER",
     "ALTER TABLE sprint_items ADD COLUMN IF NOT EXISTS carry_count INTEGER NOT NULL DEFAULT 0",
     "CREATE INDEX IF NOT EXISTS idx_sprint_items_carry ON sprint_items (carry_count) WHERE carry_count > 0",
+    # Agent operational work status (#121): capacity declared by the agent, separate
+    # from heartbeat liveness. Null means undeclared — the server never fabricates
+    # availability for legacy rows. The second column in the index keeps availability
+    # roster scans recency-ordered without a sort.
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS work_status TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS work_status_note TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS work_status_issue_ref TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS work_status_updated_at TIMESTAMPTZ",
+    "CREATE INDEX IF NOT EXISTS idx_agents_work_status ON agents (work_status, last_heartbeat DESC)",
 ]
 
 
@@ -799,14 +814,18 @@ def upsert_seat(
     summary: str | None = None,
     metadata: dict | None = None,
     action: str = "switched",
+    lock_timeout_ms: int | None = None,
 ) -> dict:
     """Upsert a seat's work context and journal the change (#54).
 
     Journals when the context actually changed (issue/repo/branch/status) or on first
-    sight; a heartbeat-identical upsert only bumps updated_at.
+    sight; a heartbeat-identical upsert only bumps updated_at. `lock_timeout_ms` caps
+    the wait for a locked row (raises LockNotAvailable) for best-effort callers.
     """
     now = datetime.now(timezone.utc)
     with get_pool().connection() as conn:
+        if lock_timeout_ms is not None:
+            conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(lock_timeout_ms),))
         row = conn.execute(
             "SELECT repo, branch, issue_ref, status FROM seats WHERE seat_id = %s",
             (seat_id,),
@@ -955,6 +974,40 @@ def init_schema() -> None:
 # Agents
 # --------------------------------------------------------------------------- #
 
+WORK_STATUSES = frozenset({"available", "busy", "blocked", "away"})
+# seats.status uses the pre-existing seat vocabulary. `away` has no exact seat state;
+# it is intentionally idle rather than done because away is reversible capacity state.
+_WORK_STATUS_TO_SEAT_STATUS = {
+    "available": "idle",
+    "busy": "working",
+    "blocked": "blocked",
+    "away": "idle",
+}
+
+_AGENT_COLS = """agent_id, owner, repo, branch, display_name, harness, model,
+                 owner_email, owner_display_name, owner_aliases, quota, quota_at,
+                 registered_at, last_heartbeat,
+                 work_status, work_status_note, work_status_issue_ref, work_status_updated_at"""
+
+
+def _normalize_work_status(work_status: str) -> str:
+    value = (work_status or "").strip().lower()
+    if value not in WORK_STATUSES:
+        raise ValueError("work_status must be one of: available, busy, blocked, away")
+    return value
+
+
+def _work_issue_ref(value: str | None) -> str | None:
+    """Normalize `issue:owner/repo#N`/URL-ish input to the owner/repo#N display form."""
+    if value is None:
+        return None
+    clean = value.strip()
+    if not clean:
+        return None
+    clean = re.sub(r"^(?:issue|pr):", "", clean, flags=re.IGNORECASE)
+    m = re.search(r"([\w.-]+/[\w.-]+)#(\d+)\s*$", clean)
+    return f"{m.group(1)}#{m.group(2)}" if m else clean
+
 
 def register_agent(
     agent_id: str,
@@ -985,7 +1038,7 @@ def register_agent(
     with get_pool().connection() as conn:
         aliases = sorted({a.strip() for a in (owner_aliases or []) if a and a.strip()})
         row = conn.execute(
-            """INSERT INTO agents (agent_id, owner, repo, branch, display_name, harness, model,
+            f"""INSERT INTO agents (agent_id, owner, repo, branch, display_name, harness, model,
                                   owner_email, owner_display_name, owner_aliases)
                VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s)
                ON CONFLICT (agent_id) DO UPDATE
@@ -998,9 +1051,7 @@ def register_agent(
                      owner_aliases = CASE WHEN EXCLUDED.owner_aliases <> '[]'::jsonb
                                           THEN EXCLUDED.owner_aliases ELSE agents.owner_aliases END,
                      last_heartbeat = now()
-               RETURNING agent_id, owner, repo, branch, display_name, harness, model,
-                         owner_email, owner_display_name, owner_aliases, quota, quota_at,
-                         registered_at, last_heartbeat""",
+               RETURNING {_AGENT_COLS}""",
             (agent_id, owner, repo, branch, display_name, harness, model,
              owner_email, owner_display_name, json.dumps(aliases)),
         ).fetchone()
@@ -1086,8 +1137,7 @@ def update_agent_runtime(
         row = conn.execute(
             f"""UPDATE agents SET {', '.join(sets)}
                 WHERE agent_id = %s
-                RETURNING agent_id, owner, repo, branch, display_name, harness, model,
-                          quota, quota_at, registered_at, last_heartbeat""",
+                RETURNING {_AGENT_COLS}""",
             params,
         ).fetchone()
         if row is None:
@@ -1117,12 +1167,11 @@ def update_agent_quota(agent_id: str, quota: dict | None) -> dict | None:
     payload = Jsonb(quota) if quota is not None else None
     with get_pool().connection() as conn:
         row = conn.execute(
-            """UPDATE agents SET quota = %s::jsonb,
+            f"""UPDATE agents SET quota = %s::jsonb,
                         quota_at = CASE WHEN %s::jsonb IS NULL THEN NULL ELSE now() END,
                         last_heartbeat = now()
                 WHERE agent_id = %s
-                RETURNING agent_id, owner, repo, branch, display_name, harness, model,
-                          quota, quota_at, registered_at, last_heartbeat""",
+                RETURNING {_AGENT_COLS}""",
             (payload, payload, agent_id),
         ).fetchone()
         if row is None:
@@ -1132,6 +1181,218 @@ def update_agent_quota(agent_id: str, quota: dict | None) -> dict | None:
         conn.commit()
     log.info("Agent quota updated: agent_id=%s source=%s", agent_id, (quota or {}).get("source"))
     return row
+
+
+def _sync_work_status_seat(
+    conn,
+    agent_id: str,
+    work_status: str,
+    note: str | None,
+    issue_ref: str | None,
+    seat_id: str | None = None,
+) -> None:
+    """Project an agent-level work status onto its primary seat and journal it.
+
+    Seat status uses the older seat vocabulary (working/idle/blocked/done), so this is a
+    semantic mapping rather than a string copy. `seat_id` defaults to agent_id, which is
+    the primary seat `_seat_touch` maintains. A custom seat owned by a different agent is
+    never hijacked.
+    """
+    seat = seat_id or agent_id
+    mapped = _WORK_STATUS_TO_SEAT_STATUS[work_status]
+    existing = conn.execute(
+        "SELECT agent_id, issue_ref, repo, branch FROM seats WHERE seat_id = %s",
+        (seat,),
+    ).fetchone()
+    if existing and existing["agent_id"] != agent_id:
+        log.warning(
+            "work-status seat sync skipped seat_id=%s owner=%s agent=%s",
+            seat,
+            existing["agent_id"],
+            agent_id,
+        )
+        return
+    if existing:
+        conn.execute(
+            "UPDATE seats SET status = %s, updated_at = now() WHERE seat_id = %s",
+            (mapped, seat),
+        )
+        journal_issue = issue_ref or existing["issue_ref"]
+        repo = existing["repo"]
+        branch = existing["branch"]
+        action = "work_status"
+    else:
+        conn.execute(
+            """INSERT INTO seats (seat_id, agent_id, issue_ref, status, updated_at, metadata)
+               VALUES (%s, %s, %s, %s, now(), '{}'::jsonb)""",
+            (seat, agent_id, issue_ref, mapped),
+        )
+        journal_issue = issue_ref
+        repo = None
+        branch = None
+        action = "started"
+    conn.execute(
+        """INSERT INTO seat_journal (seat_id, agent_id, action, issue_ref, repo, branch, summary)
+           VALUES (%s, %s, %s, %s, %s, %s, %s)""",
+        (
+            seat,
+            agent_id,
+            action,
+            journal_issue,
+            repo,
+            branch,
+            note or f"work status → {work_status}",
+        ),
+    )
+
+
+def _notify_work_status(conn, row: dict) -> None:
+    """Wake SSE subscribers for a roster-only change (there is no message row)."""
+    conn.execute(
+        "SELECT pg_notify(%s, %s)",
+        (
+            NOTIFY_CHANNEL,
+            json.dumps(
+                {
+                    "type": "agent_status",
+                    "agent_id": row["agent_id"],
+                    "work_status": row["work_status"],
+                    "work_status_note": row["work_status_note"],
+                    "work_status_issue_ref": row["work_status_issue_ref"],
+                    "work_status_updated_at": str(row["work_status_updated_at"]),
+                }
+            ),
+        ),
+    )
+
+
+def _set_agent_work_status_conn(
+    conn,
+    agent_id: str,
+    work_status: str,
+    note: str | None = None,
+    issue_ref: str | None = None,
+    *,
+    seat_id: str | None = None,
+    notify: bool = True,
+) -> dict | None:
+    """Set operational work status inside the caller's transaction.
+
+    Null note/issue are assignments, not "preserve": every transition clears stale context
+    unless the caller carries the relevant context forward. This keeps an old blocker note
+    from surviving a later `available` transition.
+    """
+    status = _normalize_work_status(work_status)
+    clean_note = (note or "").strip() or None
+    if clean_note and len(clean_note) > 500:
+        clean_note = clean_note[:500]
+    clean_issue = _work_issue_ref(issue_ref)
+    if clean_issue and len(clean_issue) > 2000:
+        clean_issue = clean_issue[:2000]
+    row = conn.execute(
+        f"""UPDATE agents
+               SET work_status = %s,
+                   work_status_note = %s,
+                   work_status_issue_ref = %s,
+                   work_status_updated_at = now(),
+                   last_heartbeat = now()
+             WHERE agent_id = %s
+             RETURNING {_AGENT_COLS}""",
+        (status, clean_note, clean_issue, agent_id),
+    ).fetchone()
+    if row is None:
+        return None
+    # Presence classification is computed from clock ages elsewhere. A RETURNING row has
+    # only timestamps, so attach the ages here; otherwise a fresh PATCH would classify as
+    # stale purely because the heartbeat age key was absent.
+    row["heartbeat_age_seconds"] = 0
+    timing = conn.execute(
+        """SELECT EXTRACT(EPOCH FROM (now() - c.updated_at))::BIGINT AS read_age_seconds
+             FROM checkpoints c WHERE c.agent_id = %s""",
+        (agent_id,),
+    ).fetchone()
+    row["read_age_seconds"] = timing["read_age_seconds"] if timing else None
+    if row.get("quota_at") is not None:
+        quota_age = conn.execute(
+            "SELECT EXTRACT(EPOCH FROM (now() - %s::timestamptz))::BIGINT AS age",
+            (row["quota_at"],),
+        ).fetchone()
+        row["quota_age_seconds"] = quota_age["age"] if quota_age else None
+    _extend_workdir_claims(conn, agent_id)
+    _sync_work_status_seat(conn, agent_id, status, clean_note, clean_issue, seat_id)
+    if notify:
+        _notify_work_status(conn, row)
+    return row
+
+
+def update_agent_work_status(
+    agent_id: str,
+    work_status: str,
+    note: str | None = None,
+    issue_ref: str | None = None,
+    *,
+    seat_id: str | None = None,
+) -> dict | None:
+    """Explicitly set an agent's operational capacity (PATCH /agents/{id}/status)."""
+    with get_pool().connection() as conn:
+        row = _set_agent_work_status_conn(
+            conn,
+            agent_id,
+            work_status,
+            note,
+            issue_ref,
+            seat_id=seat_id,
+        )
+        if row is None:
+            conn.rollback()
+            return None
+        conn.commit()
+    log.info(
+        "Agent work status updated: agent_id=%s work_status=%s issue=%s",
+        agent_id,
+        row["work_status"],
+        row["work_status_issue_ref"],
+    )
+    return row
+
+
+def _agent_has_active_work(conn, agent_id: str) -> bool:
+    """True while the agent owns unfinished task state or any non-session claim.
+
+    `workdir` claims are session territory, not work assignment, so they never keep an
+    agent busy by themselves. Active and blocked progress tasks both count: finishing one
+    folder must not declare capacity while another task still owns the seat.
+    """
+    claim = conn.execute(
+        """SELECT 1 FROM claims
+            WHERE agent_id = %s AND expires_at > now()
+              AND COALESCE(resource_type, '') <> 'workdir'
+            LIMIT 1""",
+        (agent_id,),
+    ).fetchone()
+    if claim:
+        return True
+    task = conn.execute(
+        """SELECT 1 FROM progress_tasks
+            WHERE agent_id = %s AND status IN ('active', 'blocked')
+            LIMIT 1""",
+        (agent_id,),
+    ).fetchone()
+    return task is not None
+
+
+def _auto_available_if_idle_conn(conn, agent_id: str, *, seat_id: str | None = None) -> dict | None:
+    """Mark capacity available only when no active task/work claim remains."""
+    if _agent_has_active_work(conn, agent_id):
+        return None
+    return _set_agent_work_status_conn(
+        conn,
+        agent_id,
+        "available",
+        None,
+        None,
+        seat_id=seat_id,
+    )
 
 
 def _extend_workdir_claims(conn, agent_id: str) -> None:
@@ -1223,7 +1484,33 @@ def _classify_row(row: dict) -> dict:
     return row
 
 
-def list_agents(active_within_seconds: int | None = None, include_stale: bool = False) -> list[dict]:
+def _parse_work_status_filter(work_status: str | list[str] | tuple[str, ...] | None) -> list[str]:
+    """Parse a single/comma-separated work-status filter, rejecting unknown values."""
+    if work_status is None:
+        return []
+    raw = work_status if isinstance(work_status, (list, tuple)) else str(work_status).split(",")
+    statuses: list[str] = []
+    for item in raw:
+        value = str(item).strip().lower()
+        if not value:
+            continue
+        if value not in WORK_STATUSES:
+            raise ValueError("work_status must be one or more of: available, busy, blocked, away")
+        if value not in statuses:
+            statuses.append(value)
+    return statuses
+
+
+def list_agents(
+    active_within_seconds: int | None = None,
+    include_stale: bool = False,
+    *,
+    work_status: str | list[str] | tuple[str, ...] | None = None,
+    repo: str | None = None,
+    owner: str | None = None,
+    only_live: bool | None = None,
+    only_reading: bool = False,
+) -> list[dict]:
     """Registered agents, each labelled with its presence (never filtered into oblivion).
 
     Every row carries `status` (live|idle|stale), `reading`, and both clock ages, so a
@@ -1234,14 +1521,41 @@ def list_agents(active_within_seconds: int | None = None, include_stale: bool = 
     `include_stale=True` returns every agent ever registered. The default still applies
     the window, because the SessionStart banner is a token budget, not an audit: callers
     that need the truth ask for it, and nothing is ever deleted either way.
+
+    `work_status` filters operational capacity (`available` may be comma-combined with
+    other states). Availability is intersected with the active heartbeat window unless
+    the caller explicitly opts into history with include_stale=true; `only_live=true`
+    keeps that intersection even when include_stale is set.
     """
     active_within_seconds = active_within_seconds or settings.presence_idle_seconds
-    where = "" if include_stale else "WHERE a.last_heartbeat > now() - make_interval(secs => %(win)s)"
+    statuses = _parse_work_status_filter(work_status)
+    if only_live is None:
+        only_live = bool(statuses and "available" in statuses) and not include_stale
+
+    conds: list[str] = []
+    params: dict = {"win": active_within_seconds}
+    if not include_stale or only_live:
+        conds.append("a.last_heartbeat > now() - make_interval(secs => %(win)s)")
+    if statuses:
+        conds.append("a.work_status = ANY(%(work_statuses)s)")
+        params["work_statuses"] = statuses
+    if repo and repo.strip():
+        conds.append("lower(a.repo) = lower(%(repo)s)")
+        params["repo"] = repo.strip()
+    if owner and owner.strip():
+        conds.append("lower(a.owner) = lower(%(owner)s)")
+        params["owner"] = owner.strip()
+    if only_reading:
+        conds.append("c.updated_at > now() - make_interval(secs => %(win)s)")
+    where = "WHERE " + " AND ".join(conds) if conds else ""
+
     with get_pool().connection() as conn:
         rows = conn.execute(
             f"""SELECT a.agent_id, a.owner, a.repo, a.branch, a.display_name,
                       a.harness, a.model, a.owner_email, a.owner_display_name, a.owner_aliases,
                       a.quota, a.quota_at, a.registered_at, a.last_heartbeat,
+                      a.work_status, a.work_status_note, a.work_status_issue_ref,
+                      a.work_status_updated_at,
                       EXTRACT(EPOCH FROM (now() - a.quota_at))::BIGINT
                           AS quota_age_seconds,
                       EXTRACT(EPOCH FROM (now() - a.last_heartbeat))::BIGINT
@@ -1261,11 +1575,11 @@ def list_agents(active_within_seconds: int | None = None, include_stale: bool = 
                ) s ON true
                {where}
                ORDER BY a.last_heartbeat DESC""",
-            {"win": active_within_seconds},
+            params,
         ).fetchall()
     log.info(
-        "list_agents returned count=%s active_within_seconds=%s include_stale=%s",
-        len(rows), active_within_seconds, include_stale,
+        "list_agents returned count=%s active_within_seconds=%s include_stale=%s work_status=%s",
+        len(rows), active_within_seconds, include_stale, statuses,
     )
     return [_classify_row(r) for r in rows]
 
@@ -1622,6 +1936,14 @@ def post_message(
             ),
         ).fetchone()
         _heartbeat(conn, agent_id)
+        if message_type == "blocked":
+            _set_agent_work_status_conn(
+                conn,
+                agent_id,
+                "blocked",
+                summary or payload or "blocked",
+                issue_ref,
+            )
         # Sprint board refs mentioned in the message get queued for GitHub re-sync (#44).
         for _m in re.finditer(r"([\w.-]+/[\w.-]+)#(\d+)", f"{summary or ''} {payload or ''}"):
             enqueue_sprint_refresh(conn, _m.group(1), int(_m.group(2)),
@@ -1816,6 +2138,30 @@ def _find_conflict(conn, agent_id: str, resource_path: str) -> dict | None:
     ).fetchone()
 
 
+_AFTER_CLAIM_LOCK_TIMEOUT_MS = 2000
+
+
+def _after_claim(conn, agent_id: str, targets: list[tuple[str, str | None]], reason: str | None) -> None:
+    """Refresh presence and work status for a claim that has already committed.
+
+    Must run after the claim's commit: that releases the fleet-wide claim lock, so a locked
+    agent or seat row delays only this caller, never everyone else's claims. Best-effort
+    with a capped lock wait, because failing here must not report a held claim as failed.
+    """
+    try:
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(_AFTER_CLAIM_LOCK_TIMEOUT_MS),))
+        _heartbeat(conn, agent_id)
+        work_item = next((path for path, rtype in targets if rtype in {"issue", "pr"}), None)
+        if work_item:
+            issue_ref = _work_issue_ref(work_item)
+            _set_agent_work_status_conn(
+                conn, agent_id, "busy", reason or f"working on {issue_ref}", issue_ref)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        log.warning("claim held, but presence/status update failed agent_id=%s", agent_id, exc_info=True)
+
+
 def claim_targets(
     agent_id: str,
     repo: str,
@@ -1877,8 +2223,8 @@ def claim_targets(
             if rtype == "issue":
                 enqueue_sprint_refresh_path(conn, path, reason="issue-claimed",
                                             source="claim", requested_by=agent_id)
-        _heartbeat(conn, agent_id)
         conn.commit()
+        _after_claim(conn, agent_id, targets, reason)
     log.info("claim_targets ACQUIRED agent_id=%s targets=%s", agent_id, [t[0] for t in targets])
     return True, rows, None
 
@@ -1922,12 +2268,14 @@ def release_resource(agent_id: str, repo: str | None, branch: str | None, resour
         row = conn.execute(
             f"""DELETE FROM claims
                 WHERE {match_sql} AND agent_id = %s
-                RETURNING id, repo, resource_path""",
+                RETURNING id, repo, resource_path, resource_type""",
             (resource_path, agent_id),
         ).fetchone()
         if row is not None:
             enqueue_sprint_refresh_path(conn, row["resource_path"], reason="claim-released",
                                         source="release", requested_by=agent_id)
+            if row.get("resource_type") != "workdir":
+                _auto_available_if_idle_conn(conn, agent_id)
         conn.commit()
     released = row is not None
     log.info("release_resource agent_id=%s resource=%s released=%s", agent_id, resource_path, released)
