@@ -55,7 +55,7 @@ async def record_progress(body: progress.ProgressUpdate, request: Request) -> di
         out = await run_in_threadpool(progress.record, body, await resolve_author(request))
     except ValueError as exc:
         raise HTTPException(409, str(exc))
-    _seat_touch(body.agent_id, body.seat_id, None, body.branch, body.issue_ref)
+    await _seat_touch(body.agent_id, body.seat_id, None, body.branch, body.issue_ref)
     return out
 
 
@@ -232,8 +232,8 @@ async def sprint_create(body: sprint.SprintCreate) -> dict:
 @router.post("/sprint/{sprint_number}/events")
 async def sprint_record_event(sprint_number: int, body: sprint.SprintEventCreate) -> dict:
     out = await run_in_threadpool(sprint.record_event, sprint_number, body)
-    _seat_touch(body.agent_id, body.seat_id, body.repo, None,
-                f"{body.repo}#{body.issue_number}")
+    await _seat_touch(body.agent_id, body.seat_id, body.repo, None,
+                      f"{body.repo}#{body.issue_number}")
     return out
 
 
@@ -397,15 +397,23 @@ async def seat_journal(seat_id: str, limit: int = Query(100, ge=1, le=1000)) -> 
     return await run_in_threadpool(db.seat_journal, seat_id, limit)
 
 
-def _seat_touch(agent_id: str | None, seat_id: str | None, repo: str | None,
-                branch: str | None, issue_ref: str | None) -> None:
+_SEAT_TOUCH_LOCK_TIMEOUT_MS = 2000
+
+
+async def _seat_touch(agent_id: str | None, seat_id: str | None, repo: str | None,
+                      branch: str | None, issue_ref: str | None) -> None:
     """Best-effort seat context update from an interaction carrying seat_id.
-    Never breaks the primary write."""
+    Never breaks the primary write.
+
+    Runs in the threadpool: on the event loop, one locked seat row would freeze every
+    request until statement_timeout. The lock wait is capped for the same reason: the
+    primary write has already committed, so its caller should not wait long for this."""
     if not agent_id:
         return
     try:
-        db.upsert_seat(seat_id or agent_id, agent_id, repo=repo, branch=branch,
-                       issue_ref=issue_ref)
+        await run_in_threadpool(
+            db.upsert_seat, seat_id or agent_id, agent_id, repo=repo, branch=branch,
+            issue_ref=issue_ref, lock_timeout_ms=_SEAT_TOUCH_LOCK_TIMEOUT_MS)
     except Exception:
         log.warning("seat update failed seat_id=%s", seat_id or agent_id, exc_info=True)
 
@@ -667,7 +675,7 @@ async def post_message(body: PostMessage, request: Request) -> dict:
         body.branch,
         len(row.get("delivery_warnings") or []),
     )
-    _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.issue_ref)
+    await _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.issue_ref)
     return row
 
 
@@ -812,7 +820,7 @@ async def claim_resource(body: ClaimRequest) -> dict:
         ttl,
     )
     if acquired:
-        _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.resource_path)
+        await _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.resource_path)
     return {"acquired": acquired, "claim": claim}
 
 
@@ -841,7 +849,7 @@ async def claim_work_item(body: ClaimWorkItemRequest) -> dict:
         blocker.get("agent_id") if blocker else None,
     )
     if acquired:
-        _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.work_item)
+        await _seat_touch(body.agent_id, body.seat_id, body.repo, body.branch, body.work_item)
     return {"acquired": acquired, "claims": claims, "blocker": blocker}
 
 

@@ -891,14 +891,18 @@ def upsert_seat(
     summary: str | None = None,
     metadata: dict | None = None,
     action: str = "switched",
+    lock_timeout_ms: int | None = None,
 ) -> dict:
     """Upsert a seat's work context and journal the change (#54).
 
     Journals when the context actually changed (issue/repo/branch/status) or on first
-    sight; a heartbeat-identical upsert only bumps updated_at.
+    sight; a heartbeat-identical upsert only bumps updated_at. `lock_timeout_ms` caps
+    the wait for a locked row (raises LockNotAvailable) for best-effort callers.
     """
     now = datetime.now(timezone.utc)
     with get_pool().connection() as conn:
+        if lock_timeout_ms is not None:
+            conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(lock_timeout_ms),))
         row = conn.execute(
             "SELECT repo, branch, issue_ref, status FROM seats WHERE seat_id = %s",
             (seat_id,),
@@ -2211,6 +2215,30 @@ def _find_conflict(conn, agent_id: str, resource_path: str) -> dict | None:
     ).fetchone()
 
 
+_AFTER_CLAIM_LOCK_TIMEOUT_MS = 2000
+
+
+def _after_claim(conn, agent_id: str, targets: list[tuple[str, str | None]], reason: str | None) -> None:
+    """Refresh presence and work status for a claim that has already committed.
+
+    Must run after the claim's commit: that releases the fleet-wide claim lock, so a locked
+    agent or seat row delays only this caller, never everyone else's claims. Best-effort
+    with a capped lock wait, because failing here must not report a held claim as failed.
+    """
+    try:
+        conn.execute("SELECT set_config('lock_timeout', %s, true)", (str(_AFTER_CLAIM_LOCK_TIMEOUT_MS),))
+        _heartbeat(conn, agent_id)
+        work_item = next((path for path, rtype in targets if rtype in {"issue", "pr"}), None)
+        if work_item:
+            issue_ref = _work_issue_ref(work_item)
+            _set_agent_work_status_conn(
+                conn, agent_id, "busy", reason or f"working on {issue_ref}", issue_ref)
+        conn.commit()
+    except Exception:
+        conn.rollback()
+        log.warning("claim held, but presence/status update failed agent_id=%s", agent_id, exc_info=True)
+
+
 def claim_targets(
     agent_id: str,
     repo: str,
@@ -2272,21 +2300,8 @@ def claim_targets(
             if rtype == "issue":
                 enqueue_sprint_refresh_path(conn, path, reason="issue-claimed",
                                             source="claim", requested_by=agent_id)
-        _heartbeat(conn, agent_id)
-        work_target = next(
-            ((path, rtype) for path, rtype in targets if rtype in {"issue", "pr"}),
-            None,
-        )
-        if work_target:
-            issue_ref = _work_issue_ref(work_target[0])
-            _set_agent_work_status_conn(
-                conn,
-                agent_id,
-                "busy",
-                reason or f"working on {issue_ref}",
-                issue_ref,
-            )
         conn.commit()
+        _after_claim(conn, agent_id, targets, reason)
     log.info("claim_targets ACQUIRED agent_id=%s targets=%s", agent_id, [t[0] for t in targets])
     return True, rows, None
 
