@@ -20,12 +20,12 @@ REDACTED = "[REDACTED]"
 _PATTERNS: tuple[tuple[re.Pattern[str], str], ...] = (
     # scheme://user:secret@host -> keep the user and host, hide the secret
     (re.compile(r"(\b[a-z][a-z0-9+.\-]*://[^\s:/@]+:)[^\s@]+(@)", re.IGNORECASE), r"\1" + REDACTED + r"\2"),
-    # key=value or key: value for credential-named keys (quoted or bare)
+    # key=value or key: value for credential-named keys. The name may carry a prefix
+    # (DB_PASSWORD, GITHUB_WEBHOOK_SECRET) and the key may be quoted (JSON, dict reprs).
     (
         re.compile(
-            r"(?i)\b((?:pg)?password|passwd|client_secret|secret|api[_-]?key|"
-            r"access[_-]?token|refresh[_-]?token|id[_-]?token|session[_-]?token|"
-            r"x-forwarded-access-token|token)\b(\s*[=:]\s*)(\"[^\"]*\"|'[^']*'|[^\s,;&\"']+)"
+            r"(?i)(password|passwd|secret|api[_-]?key|token)\b(\\?[\"']?\s*[=:]\s*)"
+            r"(\"(?:[^\"\\]|\\.)*\"|'(?:[^'\\]|\\.)*'|\\?[\"']?[^\s,;&\"'\\]+)"
         ),
         r"\1\2" + REDACTED,
     ),
