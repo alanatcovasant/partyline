@@ -8,6 +8,8 @@ uvicorn[standard]>=0.34
 mcp>=1.9,<2
 psycopg[binary,pool]>=3.2
 databricks-sdk>=0.81.0
+# GCP Cloud SQL IAM login (PARTYLINE_DB_AUTH=gcp-iam, #126). Imported lazily; small.
+google-auth>=2.35
 pydantic>=2.7
 
 # OpenTelemetry — measure latency, trace blocking operations

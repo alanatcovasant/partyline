@@ -28,7 +28,7 @@ from psycopg_pool import ConnectionPool
 
 from . import presence
 from .config import settings
-from .dbauth import app_version, mint_lakebase_token
+from .dbauth import app_version, mint_database_credential
 
 log = logging.getLogger("partyline.db")
 
@@ -85,7 +85,7 @@ class _ActivityPool(ConnectionPool):
 
 _pool: ConnectionPool | None = None
 _pool_opened = False
-_mint_token = mint_lakebase_token  # Lakebase login credential (see app/dbauth.py)
+_mint_token = mint_database_credential  # login credential for the resolved provider (app/dbauth.py)
 _app_version = app_version
 
 

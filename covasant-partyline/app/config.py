@@ -27,9 +27,8 @@ _LEGACY_LAKEBASE_ENDPOINT = "projects/partyline/branches/production/endpoints/pr
 
 # Modes this build can serve. The rest of the ADR table is recognised so the error names
 # the issue that delivers it.
-DB_AUTH_MODES = ("password", "lakebase")
+DB_AUTH_MODES = ("password", "lakebase", "gcp-iam")
 _DB_AUTH_PENDING = {
-    "gcp-iam": "#119 (GCP target)",
     "azure-entra": "#120 (Azure target)",
     "aws-rds-iam": "#120 (AWS target)",
 }
@@ -172,6 +171,25 @@ def validate_postgres(env: Mapping[str, str], mode: str) -> None:
             raise ConfigInvalid(
                 "PARTYLINE_DB_AUTH=password requires " + ", ".join(missing)
             )
+    if mode == "gcp-iam":
+        # No database password: the login token is minted at connect time. PGUSER must be
+        # the Cloud SQL IAM database user for the runtime service account.
+        missing = [
+            name
+            for name in ("PGHOST", "PGUSER", "PGDATABASE")
+            if not _nonblank(env.get(name))
+        ]
+        if missing:
+            raise ConfigInvalid(
+                "PARTYLINE_DB_AUTH=gcp-iam requires " + ", ".join(missing)
+                + " (PGUSER is the Cloud SQL IAM database user, not a password)"
+            )
+        if _nonblank(env.get("PGPASSWORD")):
+            # ADR Decision 3: a static password next to an IAM mode is a contradiction.
+            raise ConfigInvalid(
+                "PARTYLINE_DB_AUTH=gcp-iam must not be combined with PGPASSWORD; the login "
+                "token is minted at connect time"
+            )
 
 
 def validate_startup(env: Mapping[str, str] | None = None) -> str:
@@ -266,8 +284,9 @@ class Settings:
             return False
         pg_host = self.pg_host or os.getenv("PGHOST")
         pg_user = self.pg_user or os.getenv("PGUSER")
-        if mode == "password":
+        if mode != "lakebase":
             return bool(pg_host and pg_user)
+        # Only Lakebase mints its credential against an endpoint resource.
         endpoint = self.endpoint_name or os.getenv("ENDPOINT_NAME")
         return bool(pg_host and pg_user and endpoint)
 
