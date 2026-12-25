@@ -1,18 +1,25 @@
-# Local development only — starts a Postgres instance matching the Lakebase schema.
-# Usage: docker compose up -d
-#        Then: set env vars per covasant-partyline/.env.example (PARTYLINE_LOCAL=true,
-#        PGHOST=localhost, PGDATABASE/PGUSER/PGPASSWORD=partyline, PGSSLMODE=prefer)
-#        and run the app.
+# Local container stack (ADR 2026-12-21-multi-host-portability, Decisions 6 and 8):
+# Postgres 17 (matches Lakebase) plus the Partyline image built from ./Dockerfile.
+#
+#   docker compose up -d --build     # app on http://127.0.0.1:8000
+#   docker compose down              # keeps data; add -v to reset the database
+#
+# Host ports (loopback only):
+#   PARTYLINE_PG_HOST_PORT  default 5432 (host tests use localhost:5432). Set 5433 if
+#                           something else already owns 5432.
+#   PARTYLINE_APP_HOST_PORT default 8000.
+#
+# Development credentials only. Cloud targets never use this file.
 
 services:
   postgres:
-    image: postgres:17-alpine  # match Lakebase pg_version
+    image: postgres:17-alpine
     environment:
       POSTGRES_DB: partyline
       POSTGRES_USER: partyline
       POSTGRES_PASSWORD: partyline
     ports:
-      - "5432:5432"
+      - "127.0.0.1:${PARTYLINE_PG_HOST_PORT:-5432}:5432"
     volumes:
       - pgdata:/var/lib/postgresql/data
     healthcheck:
@@ -20,6 +27,31 @@ services:
       interval: 2s
       timeout: 2s
       retries: 10
+
+  app:
+    build:
+      context: .
+      args:
+        BUILD_TS: ${BUILD_TS:-compose}
+        GIT_COMMIT: ${GIT_COMMIT:-unknown}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      PARTYLINE_DB_AUTH: password
+      PGHOST: postgres
+      PGPORT: "5432"
+      PGUSER: partyline
+      PGDATABASE: partyline
+      PGPASSWORD: partyline
+      PGSSLMODE: disable
+      # The compose network is not loopback, and this dev Postgres has no TLS. ADR
+      # Decision 3 requires an explicit opt-in for that. Cloud templates never set it.
+      PARTYLINE_DB_ALLOW_INSECURE_NONLOOPBACK: "true"
+      PORT: "8000"
+    ports:
+      - "127.0.0.1:${PARTYLINE_APP_HOST_PORT:-8000}:8000"
+    restart: unless-stopped
 
 volumes:
   pgdata:
