@@ -50,7 +50,11 @@ def free_port() -> int:
 def scrubbed_env(*, client: bool = False) -> dict[str, str]:
     env = os.environ.copy()
     for key in list(env):
-        if key.startswith("DATABRICKS") or key in {"PARTYLINE_TOKEN", "PARTYLINE_URL"}:
+        # PORT, ENDPOINT_NAME and PARTYLINE_DB_AUTH select the server's port and database
+        # provider; an ambient value would point the app away from this local run.
+        if key.startswith("DATABRICKS") or key in {
+            "PARTYLINE_TOKEN", "PARTYLINE_URL", "PORT", "ENDPOINT_NAME", "PARTYLINE_DB_AUTH",
+        }:
             env.pop(key, None)
     if client:
         pythonpath = str(CLIENT_DIR)
@@ -238,6 +242,8 @@ def main() -> int:
             "PGUSER": os.getenv("PGUSER", "partyline"),
             "PGPASSWORD": os.getenv("PGPASSWORD", "partyline"),
             "PGSSLMODE": os.getenv("PGSSLMODE", "prefer"),
+            "PARTYLINE_DB_AUTH": "password",
+            "PORT": str(port),
             "DATABRICKS_APP_PORT": str(port),
             "APP_HOST": "127.0.0.1",
         }
