@@ -38,6 +38,7 @@ from .models import (
     SeatUpsert,
     UpdateAgentQuota,
     UpdateAgentRuntime,
+    UpdateAgentWorkStatus,
 )
 from .targets import infer_resource_type
 from .notify import hub
@@ -512,16 +513,68 @@ async def update_agent_quota(agent_id: str, body: UpdateAgentQuota) -> dict:
     return row
 
 
+@router.patch("/agents/{agent_id}/status", response_model=Agent)
+async def update_agent_work_status(agent_id: str, body: UpdateAgentWorkStatus) -> dict:
+    """Set agent-declared operational capacity (#121).
+
+    This is deliberately separate from `Agent.status` (heartbeat liveness): an agent may
+    be live and busy, live and available, or available-on-paper but stale. The write also
+    refreshes the heartbeat, synchronizes the primary seat, journals the transition, and
+    emits an SSE wake-up for live roster updates.
+    """
+    try:
+        row = await run_in_threadpool(
+            db.update_agent_work_status,
+            agent_id,
+            body.work_status.value,
+            body.note,
+            body.issue_ref,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if row is None:
+        raise HTTPException(status_code=404, detail=f"Unknown agent_id: {agent_id}")
+    log.info(
+        "update_agent_work_status ok agent_id=%s work_status=%s",
+        agent_id,
+        body.work_status.value,
+    )
+    return db._classify_row(row)
+
+
 @router.get("/agents", response_model=list[Agent])
-async def list_agents(active_within_seconds: int | None = None, include_stale: bool = False) -> list[dict]:
-    """Registered agents with presence labels.
+async def list_agents(
+    active_within_seconds: int | None = None,
+    include_stale: bool = False,
+    work_status: str | None = None,
+    repo: str | None = None,
+    owner: str | None = None,
+    only_live: bool | None = None,
+    only_reading: bool = False,
+) -> list[dict]:
+    """Registered agents with presence labels and optional capacity filters.
 
     `include_stale=true` returns everyone ever registered — use it to answer "does this
     agent exist at all", which a filtered roster cannot: an omitted row and a nonexistent
-    agent look identical to the caller.
+    agent look identical to the caller. `work_status` accepts one value or a comma-separated
+    list. Availability is intersected with the active heartbeat window by default;
+    include_stale=true is the explicit full-history opt-in, while only_reading=true also
+    requires a recent read cursor.
     """
     started = time.perf_counter()
-    agents = await run_in_threadpool(db.list_agents, active_within_seconds, include_stale)
+    try:
+        agents = await run_in_threadpool(
+            db.list_agents,
+            active_within_seconds,
+            include_stale,
+            work_status=work_status,
+            repo=repo,
+            owner=owner,
+            only_live=only_live,
+            only_reading=only_reading,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
     elapsed_ms = (time.perf_counter() - started) * 1000
 
     if not agents:

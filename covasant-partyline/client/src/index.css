@@ -183,6 +183,58 @@ ul { list-style: none; margin: 0; padding: 0; }
 .diag-stale summary { color: #b45309; cursor: pointer; }
 
 /* Agent status grid (last status per registered client + online indicator) */
+.agent-work-filters {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  margin: -0.2rem 0 0.65rem;
+}
+.agent-work-filter { font-size: 0.74rem; padding: 0.16rem 0.45rem; }
+.work-pill {
+  display: inline-block;
+  margin-left: 0.4rem;
+  padding: 0.04rem 0.38rem;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  font-size: 0.7rem;
+  font-weight: 600;
+  line-height: 1.5;
+  vertical-align: middle;
+  text-transform: lowercase;
+}
+.work-available {
+  color: #16a34a;
+  border-color: rgba(22, 163, 74, 0.42);
+  background: rgba(22, 163, 74, 0.08);
+}
+.work-busy {
+  color: #d97706;
+  border-color: rgba(217, 119, 6, 0.48);
+  background: rgba(217, 119, 6, 0.1);
+}
+.work-blocked {
+  color: #dc2626;
+  border-color: rgba(220, 38, 38, 0.48);
+  background: rgba(220, 38, 38, 0.09);
+}
+.work-away,
+.work-undeclared {
+  color: var(--muted);
+  border-color: var(--line);
+  background: rgba(127, 127, 127, 0.07);
+}
+.work-undeclared { border-style: dashed; font-weight: 500; }
+.work-status-detail {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem 0.55rem;
+  margin-top: 0.12rem;
+  color: var(--muted);
+  font-size: 0.82em;
+}
+.work-status-detail a { color: var(--accent); text-decoration: none; }
+.work-status-detail a:hover { text-decoration: underline; }
+.work-status-detail code { max-width: none; white-space: normal; }
 .agent-grid { width: 100%; border-collapse: collapse; font-size: 0.85em; }
 .agent-grid th {
   text-align: left; color: var(--muted); font-weight: 500; font-size: 0.9em;

@@ -3,7 +3,7 @@ import { execFile } from "child_process";
 import * as fs from "fs";
 import * as path from "path";
 import { PartylineClient, PartylineDiagnosticEvent, PartylineMessage } from "./client";
-import { MessagesProvider, AgentsProvider, ClaimsProvider, MetricsProvider, DiagnosticsProvider } from "./views";
+import { MessagesProvider, AgentsProvider, ClaimsProvider, MetricsProvider, DiagnosticsProvider, workStatusBadge } from "./views";
 import { PartylineResponder } from "./responder";
 
 let client: PartylineClient | undefined;
@@ -17,6 +17,9 @@ let zeroAgentsWarningShown = false;
 let tokenRefreshTimer: NodeJS.Timeout | undefined;
 let activeMetricsProvider: MetricsProvider | undefined;
 let currentAgentId = "";
+let currentWorkStatus: string | undefined;
+let currentWorkStatusNote: string | undefined;
+let currentWorkStatusIssue: string | undefined;
 
 /** Resolved partyline config with precedence: env → .partyline/config.json → settings.json → derived */
 interface PartylineConfig {
@@ -381,7 +384,12 @@ async function connect(
     agentsProvider.update(agents);
     metricsProvider.updateAgentCount(agents.length);
     lastAgentCount = agents.length;
+    const mine = agents.find((a) => a.agent_id === agentId);
+    currentWorkStatus = mine?.work_status || undefined;
+    currentWorkStatusNote = mine?.work_status_note || undefined;
+    currentWorkStatusIssue = mine?.work_status_issue_ref || undefined;
     diagnosticsProvider.setCounts(lastAgentCount, lastClaimCount);
+    updateStatusBar(client?.unreadCount ?? 0, true);
   });
   client.onClaimsChanged((claims) => {
     claimsProvider.update(claims);
@@ -411,6 +419,9 @@ function disconnect() {
     client = undefined;
   }
   responder = undefined;
+  currentWorkStatus = undefined;
+  currentWorkStatusNote = undefined;
+  currentWorkStatusIssue = undefined;
   if (diagnosticsProvider) { diagnosticsProvider.reset(); }
   updateStatusBar(0, false);
 }
@@ -423,16 +434,22 @@ function updateStatusBar(unread: number, connected?: boolean) {
     statusBarItem.backgroundColor = undefined;
     return;
   }
+  const workSuffix = currentWorkStatus ? ` · ${workStatusBadge(currentWorkStatus)}` : "";
   if (unread > 0) {
-    statusBarItem.text = `$(megaphone) ${unread} unread`;
+    statusBarItem.text = `$(megaphone) ${unread} unread${workSuffix}`;
     statusBarItem.backgroundColor = new vscode.ThemeColor(
       "statusBarItem.warningBackground"
     );
   } else {
-    statusBarItem.text = "$(megaphone) Partyline ✓";
+    statusBarItem.text = `$(megaphone) Partyline ✓${workSuffix}`;
     statusBarItem.backgroundColor = undefined;
   }
-  statusBarItem.tooltip = `Connected${idSuffix} — click to mark all read`;
+  const workDetail = currentWorkStatus
+    ? ` — ${workStatusBadge(currentWorkStatus)}` +
+      (currentWorkStatusNote ? `: ${currentWorkStatusNote}` : "") +
+      (currentWorkStatusIssue ? ` (${currentWorkStatusIssue})` : "")
+    : "";
+  statusBarItem.tooltip = `Connected${idSuffix}${workDetail} — click to mark all read`;
   statusBarItem.command = "partyline.markRead";
 }
 
