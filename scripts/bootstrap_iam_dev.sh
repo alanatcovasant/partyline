@@ -1,19 +1,22 @@
 #!/usr/bin/env bash
 # One-time IAM bindings for the Partyline DEV deploy in aura-518012 (dev only).
 #
-# Run by a project owner (or anyone with roles/resourcemanager.projectIamAdmin). The deployer
-# (alan.dennis) has editor, which cannot set IAM policies, so these cannot be applied from there.
+# Run by a project owner. roles/resourcemanager.projectIamAdmin alone is not enough: it covers the
+# project-level bindings only. The repo binding also needs roles/artifactregistry.admin (repoAdmin
+# cannot set the repo's policy), and the secret binding needs roles/secretmanager.admin.
 #
 # Usage:
 #   scripts/bootstrap_iam_dev.sh --dry-run   print every command; make no calls
 #   scripts/bootstrap_iam_dev.sh             apply the bindings, then verify each one (PASS/FAIL)
+#   scripts/bootstrap_iam_dev.sh --verify    check each binding (PASS/FAIL); change nothing
 #   scripts/bootstrap_iam_dev.sh --undo      remove the bindings. Leaves the SA, secret, and Cloud SQL.
 #
 # Env:
 #   GCLOUD    gcloud binary (default: gcloud)
 #   DEPLOYER  member that gets run.admin and actAs (default: user:alan.dennis@covasant.com)
 #
-# Idempotent: re-running adds nothing new. Exits non-zero if any verification fails.
+# Idempotent: a binding that is already there is skipped, whoever made it. One refused binding does not
+# stop the others. Exits non-zero if any binding is missing at the end.
 set -euo pipefail
 
 PROJECT=aura-518012
@@ -29,17 +32,22 @@ DEPLOYER="${DEPLOYER:-user:alan.dennis@covasant.com}"
 GC="${GCLOUD:-gcloud}"
 
 # Read every flag. An unknown argument is an error, never silently ignored.
-DRY=0; UNDO=0
+DRY=0; UNDO=0; VERIFY=0
 for arg in "$@"; do
   case "$arg" in
     --dry-run) DRY=1 ;;
     --undo) UNDO=1 ;;
-    *) echo "usage: $0 [--dry-run] [--undo]   (unknown argument: $arg)" >&2; exit 2 ;;
+    --verify) VERIFY=1 ;;
+    *) echo "usage: $0 [--dry-run] [--undo] | --verify   (unknown argument: $arg)" >&2; exit 2 ;;
   esac
 done
+if [ "$VERIFY" -eq 1 ] && [ $((DRY + UNDO)) -gt 0 ]; then
+  echo "--verify cannot be combined with --dry-run or --undo" >&2; exit 2
+fi
 MODE=apply
 [ "$DRY" -eq 1 ] && MODE=dry-run
 [ "$UNDO" -eq 1 ] && MODE=undo
+[ "$VERIFY" -eq 1 ] && MODE=verify
 [ "$DRY" -eq 1 ] && [ "$UNDO" -eq 1 ] && MODE="undo (dry-run)"
 
 # Every binding, as: kind | target | member | role
@@ -49,19 +57,11 @@ BINDINGS=(
   "repo|$REPO|$COMPUTE_SA|roles/artifactregistry.writer"
   "project|$PROJECT|$COMPUTE_SA|roles/logging.logWriter"
   "project|$PROJECT|$RUN_SA|roles/cloudsql.client"
+  "project|$PROJECT|$RUN_SA|roles/cloudsql.instanceUser"
   "secret|$SECRET|$RUN_SA|roles/secretmanager.secretAccessor"
   "project|$PROJECT|$DEPLOYER|roles/run.admin"
   "sa|$RUN_SA_EMAIL|$DEPLOYER|roles/iam.serviceAccountUser"
 )
-
-# Run a command, or print it in dry-run mode.
-run() {
-  if [ "$DRY" -eq 1 ]; then
-    printf '  + %s\n' "$*"
-  else
-    "$@"
-  fi
-}
 
 # Build the gcloud argv for a binding operation. $1 = add | remove | get, then kind, target, member, role.
 argv_for() {
@@ -89,16 +89,68 @@ policy_json() {
   "${argv[@]}"
 }
 
-# True if the resource's policy contains this exact member with this exact role.
+# 0 if the resource's policy has this exact member with this exact role, 1 if not, 2 if unreadable.
 has_binding() {
   local kind="$1" target="$2" member="$3" role="$4"
-  policy_json "$kind" "$target" | python3 -c '
+  policy_json "$kind" "$target" 2>/dev/null | python3 -c '
 import json, sys
 member, role = sys.argv[1], sys.argv[2]
-policy = json.load(sys.stdin)
+try:
+    policy = json.load(sys.stdin)
+except ValueError:
+    sys.exit(2)
 ok = any(b.get("role") == role and member in b.get("members", []) for b in policy.get("bindings", []))
 sys.exit(0 if ok else 1)
 ' "$member" "$role"
+}
+
+# Add or remove every binding. Skips what is already in the wanted state, and carries on past a refusal:
+# the caller decides the outcome from the live policy, not from the individual commands.
+change_all() {
+  local op="$1" spec kind target member role line argv rc err
+  for spec in "${BINDINGS[@]}"; do
+    IFS='|' read -r kind target member role <<<"$spec"
+    argv=()
+    while IFS= read -r line; do argv+=("$line"); done < <(argv_for "$op" "$kind" "$target" "$member" "$role")
+    argv+=(--member="$member" --role="$role" --quiet)
+    if [ "$DRY" -eq 1 ]; then
+      printf '  + %s\n' "${argv[*]}"
+      continue
+    fi
+    rc=0; has_binding "$kind" "$target" "$member" "$role" || rc=$?
+    if [ "$op" = add ] && [ "$rc" -eq 0 ]; then
+      echo "  already set: $role on $kind:$target"
+    elif [ "$op" = remove ] && [ "$rc" -eq 1 ]; then
+      echo "  not set: $role on $kind:$target"
+    elif err=$("${argv[@]}" 2>&1 >/dev/null); then
+      echo "  $op ok: $role on $kind:$target"
+    else
+      echo "  $op REFUSED: $role on $kind:$target"
+      printf '%s\n' "$err" | grep -m1 ERROR | cut -c1-300 | sed 's/^/    /' || true
+    fi
+  done
+}
+
+# Report every binding against the live policy. $1 = present | absent, the state that counts as PASS.
+verify_all() {
+  local want="$1" spec kind target member role rc fails=0
+  for spec in "${BINDINGS[@]}"; do
+    IFS='|' read -r kind target member role <<<"$spec"
+    rc=0; has_binding "$kind" "$target" "$member" "$role" || rc=$?
+    if { [ "$want" = present ] && [ "$rc" -eq 0 ]; } || { [ "$want" = absent ] && [ "$rc" -eq 1 ]; }; then
+      echo "PASS $role for $member on $kind:$target ($want)"
+    else
+      [ "$rc" -eq 2 ] && rc="policy could not be read" || rc="not $want"
+      echo "FAIL $role for $member on $kind:$target ($rc)"
+      fails=$((fails + 1))
+    fi
+  done
+  if [ "$fails" -eq 0 ]; then
+    echo "RESULT: all bindings PASS"
+    return 0
+  fi
+  echo "RESULT: $fails binding(s) FAIL"
+  return 1
 }
 
 echo "Partyline dev IAM bindings: project=$PROJECT region=$REGION mode=$MODE"
@@ -106,14 +158,19 @@ echo "deployer=$DEPLOYER  runtime=$RUN_SA_EMAIL"
 
 if [ "$UNDO" -eq 1 ]; then
   echo "Removing bindings (service account, secret, and Cloud SQL are NOT deleted):"
-  for spec in "${BINDINGS[@]}"; do
-    IFS='|' read -r kind target member role <<<"$spec"
-    argv=()
-    while IFS= read -r line; do argv+=("$line"); done < <(argv_for remove "$kind" "$target" "$member" "$role")
-    run "${argv[@]}" --member="$member" --role="$role" --quiet
-  done
-  [ "$DRY" -eq 1 ] && echo "(dry run: nothing changed)"
-  exit 0
+  change_all remove
+  if [ "$DRY" -eq 1 ]; then
+    echo "(dry run: nothing changed)"
+    exit 0
+  fi
+  echo "Verifying each binding is gone from the live policy:"
+  verify_all absent
+  exit
+fi
+
+if [ "$VERIFY" -eq 1 ]; then
+  verify_all present
+  exit
 fi
 
 # Preconditions. Read-only, so they also run in apply mode before anything changes.
@@ -137,12 +194,7 @@ else
 fi
 
 echo "Applying bindings:"
-for spec in "${BINDINGS[@]}"; do
-  IFS='|' read -r kind target member role <<<"$spec"
-  argv=()
-  while IFS= read -r line; do argv+=("$line"); done < <(argv_for add "$kind" "$target" "$member" "$role")
-  run "${argv[@]}" --member="$member" --role="$role" --quiet
-done
+change_all add
 
 if [ "$DRY" -eq 1 ]; then
   echo "(dry run: nothing changed, nothing verified)"
@@ -150,20 +202,4 @@ if [ "$DRY" -eq 1 ]; then
 fi
 
 echo "Verifying each binding against the live policy:"
-fails=0
-for spec in "${BINDINGS[@]}"; do
-  IFS='|' read -r kind target member role <<<"$spec"
-  if has_binding "$kind" "$target" "$member" "$role"; then
-    echo "PASS $role for $member on $kind:$target"
-  else
-    echo "FAIL $role for $member on $kind:$target (not found in policy)"
-    fails=$((fails + 1))
-  fi
-done
-
-if [ "$fails" -eq 0 ]; then
-  echo "RESULT: all bindings PASS"
-  exit 0
-fi
-echo "RESULT: $fails binding(s) FAIL"
-exit 1
+verify_all present
