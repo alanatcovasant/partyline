@@ -19,10 +19,16 @@ class FakeCursor:
         self.rowcount = 3
 
     def execute(self, sql, params=None):
-        self.log.append(" ".join(sql.split()))
+        # The archive INSERT is a psycopg Composed object (its column list is quoted).
+        text = sql.as_string(None) if hasattr(sql, "as_string") else sql
+        self.log.append(" ".join(text.split()))
 
     def fetchone(self):
         return (3,)
+
+    def fetchall(self):
+        # Column lookup used before the archive INSERT: the archive has every live column.
+        return [("messages", "id"), ("messages", "summary"), ("messages_archive", "id"), ("messages_archive", "summary")]
 
     def __enter__(self):
         return self
@@ -58,16 +64,23 @@ def fake_pg(monkeypatch):
     return log, conn
 
 
+def _data(log):
+    """The statements that move data. The job also runs a column lookup and a SHOW for logging;
+    those are not part of the archive/prune sequence these tests check."""
+    return [s for s in log if "information_schema" not in s and not s.startswith("SHOW ")]
+
+
 def test_archive_then_detach_then_delete(fake_pg, monkeypatch):
     log, conn = fake_pg
     monkeypatch.setattr(sys, "argv", ["job", "--retention-days", "30"])
     job.main()
 
-    assert len(log) == 3
-    assert log[0].startswith("INSERT INTO partyline.messages_archive")
-    assert "ON CONFLICT (id) DO NOTHING" in log[0]
-    assert log[1].startswith("UPDATE partyline.messages SET reply_to_id = NULL")
-    assert log[2].startswith("DELETE FROM partyline.messages")
+    data = _data(log)
+    assert len(data) == 3
+    assert data[0].startswith("INSERT INTO partyline.messages_archive")
+    assert "ON CONFLICT (id) DO NOTHING" in data[0]
+    assert data[1].startswith("UPDATE partyline.messages SET reply_to_id = NULL")
+    assert data[2].startswith("DELETE FROM partyline.messages")
     # archive+prune commit together: one commit, after all three statements
     assert conn.commits == 1
 
@@ -77,8 +90,9 @@ def test_dry_run_only_counts(fake_pg, monkeypatch, capsys):
     monkeypatch.setattr(sys, "argv", ["job", "--retention-days", "30", "--dry-run"])
     job.main()
 
-    assert len(log) == 1
-    assert log[0].startswith("SELECT count(*) FROM partyline.messages")
+    data = _data(log)
+    assert len(data) == 1
+    assert data[0].startswith("SELECT count(*) FROM partyline.messages")
     assert conn.commits == 0
     assert "Would delete 3" in capsys.readouterr().out
 
@@ -87,5 +101,5 @@ def test_all_statements_schema_qualified(fake_pg, monkeypatch):
     log, _ = fake_pg
     monkeypatch.setattr(sys, "argv", ["job"])
     job.main()
-    for stmt in log:
+    for stmt in _data(log):
         assert "partyline.messages" in stmt  # never unqualified (pre-fix regression)

@@ -47,6 +47,9 @@ logging.basicConfig(
     level=_log_level,
     format="%(asctime)s %(levelname)s %(name)s %(message)s",
 )
+from .redact import install as _install_log_redaction  # noqa: E402 - after basicConfig
+
+_install_log_redaction()
 log = logging.getLogger("partyline")
 
 _otel_enabled = os.getenv("PARTYLINE_OTEL_ENABLED", "true").lower() == "true"
@@ -131,6 +134,9 @@ async def _self_heal_db(max_wait_secs: float = 600.0) -> None:
 
 @asynccontextmanager
 async def lifespan(_: FastAPI):
+    # uvicorn configures its own loggers when the server starts, which can be after this
+    # module is imported. Redact them too (install is idempotent).
+    _install_log_redaction()
     # The MCP session manager must run for the mounted Streamable-HTTP app to work.
     async with mcp.session_manager.run():
         if _otel_enabled:
