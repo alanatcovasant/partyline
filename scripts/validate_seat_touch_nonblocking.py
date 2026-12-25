@@ -85,7 +85,7 @@ def db_connect():
     else:
         from databricks.sdk import WorkspaceClient
 
-        w = WorkspaceClient(profile=PROFILE)
+        w = WorkspaceClient(profile=PROFILE, product="partyline", product_version="0.0.0")
         host = w.postgres.get_endpoint(name=ENDPOINT).status.hosts.host
         conn = psycopg.connect(
             f"host={host} port=5432 dbname=databricks_postgres user={w.current_user.me().user_name} "

@@ -12,7 +12,8 @@ for product context.
   blocker; do not add a "click this in the UI" step.
 - **Workspace**: dev target is the eastus2 workspace (`dev-eastus2` profile). The
   default CLI profile points elsewhere — always pass `--profile dev-eastus2` (or `-p`).
-- Verify changes against the deployed app (`databricks bundle run covasant_partyline`),
+- Verify changes against the deployed app (`./deploy.sh <profile> <target>`; a bare `databricks bundle run` now needs
+  `--var="partyline_budget_policy_id=<id>"`),
   not just locally. Clean up any test agents/messages you post to the live line.
 
 ## Partyline (inter-agent coordination)
