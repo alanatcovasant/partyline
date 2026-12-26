@@ -460,9 +460,9 @@ maker* can answer it: a person, or an orchestrating or subject-expert agent that
 Leave out `--to` to ask all of them. The database owner grants the role:
 
 ```bash
-python scripts/decision_makers.py grant human_alan                        # prints a key once, for the dashboard
+python scripts/decision_makers.py grant ann@example.com                   # a person: they need no key, see below
 python scripts/decision_makers.py grant alan_orch_1 --clone ~/code/orch   # saves the key in that clone's config
-python scripts/decision_makers.py list                                    # also: revoke <agent>
+python scripts/decision_makers.py list                                    # also: revoke <agent>, reset-passkeys <person>
 ```
 
 **One person, several names.** A person is their Databricks sign-in email. Other names they have used on
@@ -475,13 +475,18 @@ partyline person link human_alan --ask-key     # needs your decision key if a ro
 ```
 
 The sign-in is read only on Databricks Apps for now. On other hosts you type your name, linking is off, and
-the decision key works the same; #117 adds their sign-ins.
+a decision maker answers with the CLI and their key; #117 adds their sign-ins.
 
-Agents that use your login carry your email too. That is why the key is still needed, and why an agent's
-id cannot be linked.
+**A person confirms with a passkey.** Pick an answer on the Questions page and your device asks for your
+fingerprint, face or PIN. The first time sets the passkey up, and one confirmation lasts 8 hours in that
+browser. Passkeys belong to one web address: `DATABRICKS_APP_URL`, or `PARTYLINE_PUBLIC_URL` on other hosts.
 
-The key proves the seat, because agent ids are self-declared. Every answer in a decision maker's name
-needs it, also to ordinary questions. The dashboard asks for it on the question; the CLI reads
+Agents that use your login carry your email too, so the email alone is not enough and an agent's id cannot
+be linked. One gap is known: until you set up your first passkey, a program with your login could set one up
+in your place. The page lists your passkeys; if one is not yours, remove it, or run `reset-passkeys`.
+
+For agents, the key proves the seat, because agent ids are self-declared. Every answer in a decision maker's name
+needs proof, also to ordinary questions. The CLI reads
 `decisionKey` from `.partyline/config.json`, or `PARTYLINE_DECISION_KEY`. Run `grant` in your own
 terminal, since an agent can read what its session prints. This prevents mistakes and casual
 impersonation. It does not stop an agent that uses the owner's database login or reads another seat's

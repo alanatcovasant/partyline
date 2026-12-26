@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from "react";
+import type { Passkey } from "./passkey";
 
 /** Turn a rejected post into something the composer can act on.
  *
@@ -36,6 +37,7 @@ export function useSender() {
   // offer it on demand — the auto-prefill below only fires for an empty box on load.
   const [me, setMe] = useState<string | null>(null);
   const [names, setNames] = useState<string[]>([]);
+  const [passkeys, setPasskeys] = useState<Passkey[]>([]);
 
   // Prefill "from" with the workspace-SSO user's email (Databricks Apps forwards it; see
   // GET /api/people/me), which is who they are on the line. A remembered or typed value wins,
@@ -47,6 +49,7 @@ export function useSender() {
         if (cancelled || !person?.person) return;
         setMe(person.person);
         setNames(person.names);
+        setPasskeys(person.passkeys);
         setFrom((current) => samePerson(current, person.person, [...person.names, who?.user_name ?? ""]));
       })
       .catch(() => {}); // best-effort: identity prefill never blocks composing
@@ -72,5 +75,5 @@ export function useSender() {
     }).catch(() => {});
   }, [from]);
 
-  return { from, setFrom, me, names, setNames, register };
+  return { from, setFrom, me, names, setNames, passkeys, setPasskeys, register };
 }

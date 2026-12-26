@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import deciders, events, handoff, people, progress, questions, sprint, standup, vq, workq
+from . import deciders, events, handoff, passkeys, people, progress, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -464,6 +464,35 @@ async def link_person_name(body: PersonName, request: Request) -> dict:
 @router.delete("/people/me/names")
 async def unlink_person_name(name: str, request: Request) -> dict:
     return await run_in_threadpool(_question_call, people.unlink, people.signed_in(request.headers), name,
+                                   request.headers.get(deciders.HEADER))
+
+
+class PasskeyStart(BaseModel):
+    add: bool = False
+
+
+class PasskeyFinish(BaseModel):
+    credential: dict
+    label: str | None = Field(None, max_length=100)
+
+
+@router.post("/passkeys/start")
+async def start_passkey(body: PasskeyStart, request: Request) -> dict:
+    """Begin confirming that the signed-in decision maker is present. `add` sets up one more passkey."""
+    return await run_in_threadpool(_question_call, passkeys.start, people.signed_in(request.headers),
+                                   request.headers.get("host"), body.add, request.headers.get(deciders.HEADER))
+
+
+@router.post("/passkeys/finish")
+async def finish_passkey(body: PasskeyFinish, request: Request) -> dict:
+    """Returns a session, which is sent in the X-Partyline-Decision-Key header like a decision key."""
+    return await run_in_threadpool(_question_call, passkeys.finish, people.signed_in(request.headers),
+                                   request.headers.get("host"), body.credential, body.label)
+
+
+@router.delete("/passkeys")
+async def remove_passkey(id: str, request: Request) -> dict:
+    return await run_in_threadpool(_question_call, passkeys.remove, people.signed_in(request.headers), id,
                                    request.headers.get(deciders.HEADER))
 
 

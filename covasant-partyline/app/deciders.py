@@ -3,7 +3,8 @@
 A person has this; an agent normally does not, unless it orchestrates others or is the expert on its subject.
 Agent ids are self-declared and a fleet may share one login, so a name proves nothing. Granting therefore issues a
 secret key, and only its hash is stored. The key is needed for EVERY answer given under a decision maker's name,
-so an ordinary answer "from" one cannot be faked either.
+so an ordinary answer "from" one cannot be faked either. A person proves themselves with a passkey instead, which
+gives a short session (app/passkeys.py).
 
 Granting and revoking need the database owner (scripts/decision_makers.py). There is deliberately no route for it:
 an agent that can call the app must not be able to promote itself through the app. This does not stop someone who
@@ -18,6 +19,7 @@ import secrets
 from . import people
 
 HEADER = "X-Partyline-Decision-Key"
+SESSION_OVER = "your confirmation has expired; confirm again"
 
 
 def _hash(key: str) -> str:
@@ -27,9 +29,12 @@ def _hash(key: str) -> str:
 def grant(conn, agent_id: str) -> str:
     """Make a registered seat a decision maker and return its new key. Granting again replaces the key.
     A linked name grants it to the person."""
+    from . import passkeys
+
     agent_id = people.person_of(conn, agent_id)
     if not conn.execute("SELECT 1 FROM agents WHERE agent_id = %s", (agent_id,)).fetchone():
         raise LookupError(f"no agent has registered as {agent_id}")
+    passkeys.drop(conn, agent_id)  # a new key ends everything the old one allowed
     key = "pldk_" + secrets.token_urlsafe(32)
     conn.execute(
         """INSERT INTO decision_makers (agent_id, key_hash, granted_by) VALUES (%s, %s, current_user)
@@ -39,7 +44,10 @@ def grant(conn, agent_id: str) -> str:
 
 
 def revoke(conn, agent_id: str) -> bool:
+    from . import passkeys
+
     agent_id = people.person_of(conn, agent_id)
+    passkeys.drop(conn, agent_id, passkeys=True)
     return conn.execute("DELETE FROM decision_makers WHERE agent_id = %s", (agent_id,)).rowcount > 0
 
 
@@ -64,12 +72,18 @@ def check_answer(conn, question: dict, agent_id: str, key: str | None) -> None:
 
 
 def check_key(conn, agent_id: str, key: str | None) -> None:
-    """Raise PermissionError unless `key` proves this decision maker."""
+    """Raise PermissionError unless `key`, a decision key or a session from a passkey, proves this decision maker."""
+    from . import passkeys
+
     row = conn.execute("SELECT key_hash FROM decision_makers WHERE agent_id = %s", (agent_id,)).fetchone()
     if not row:
         raise PermissionError(f"{agent_id} is not a decision maker")
     if not key:
-        raise PermissionError(f"{agent_id} is a decision maker, so acting as it needs its decision key: use the "
-                              "dashboard, or the CLI with decisionKey in .partyline/config.json")
+        raise PermissionError(f"{agent_id} is a decision maker, so acting as it needs proof: a person confirms with a "
+                              "passkey on the dashboard, an agent needs its decision key")
+    if key.startswith(passkeys.SESSION_PREFIX):
+        if not passkeys.session_ok(conn, agent_id, key):
+            raise PermissionError(SESSION_OVER)
+        return
     if not hmac.compare_digest(row["key_hash"], _hash(key)):
         raise PermissionError(f"that is not the decision key for {agent_id}")

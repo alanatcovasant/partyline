@@ -4,6 +4,7 @@
     python scripts/decision_makers.py grant human_alan                      # prints the key once, for the dashboard
     python scripts/decision_makers.py grant alan_orch_1 --clone ~/code/orch # saves it in that clone, never prints it
     python scripts/decision_makers.py revoke alan_orch_1
+    python scripts/decision_makers.py reset-passkeys ann@example.com        # lost device, or a passkey they do not know
 
 Granting again replaces the key. Uses the Databricks profile in --profile, or PARTYLINE_PG_CONNINFO for a local
 database. A key printed inside an agent session can be read by that agent, so run `grant` in your own terminal.
@@ -22,7 +23,7 @@ from psycopg.rows import dict_row
 
 sys.path.insert(0, str(pathlib.Path(__file__).resolve().parent))
 import migrate_schema  # noqa: E402  (also puts the app package on sys.path)
-from app import deciders  # noqa: E402
+from app import deciders, passkeys  # noqa: E402
 
 
 def connect():
@@ -57,6 +58,7 @@ def main() -> None:
     p.add_argument("agent_id")
     p.add_argument("--clone", help="Save the key in this clone's .partyline/config.json instead of printing it")
     actions.add_parser("revoke").add_argument("agent_id")
+    actions.add_parser("reset-passkeys").add_argument("agent_id")
     args = parser.parse_args()
     os.environ["DATABRICKS_CONFIG_PROFILE"] = args.profile
     path = clone_config(args.clone, args.agent_id) if args.action == "grant" and args.clone else None
@@ -65,6 +67,9 @@ def main() -> None:
         if args.action == "list":
             for r in conn.execute("SELECT * FROM decision_makers ORDER BY agent_id").fetchall():
                 print(f"{r['agent_id']}  granted {r['granted_at']:%Y-%m-%d %H:%M} by {r['granted_by']}")
+        elif args.action == "reset-passkeys":
+            n = passkeys.drop(conn, args.agent_id, passkeys=True)
+            print(f"forgot {n} passkeys of {args.agent_id}; their next answer sets up a new one")
         elif args.action == "revoke":
             if not deciders.revoke(conn, args.agent_id):
                 raise SystemExit(f"{args.agent_id} is not a decision maker")

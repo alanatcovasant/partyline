@@ -47,7 +47,7 @@ async def test_linked_names_share_one_role_and_the_person_can_answer(p):
     await p.link(expect=403)                                       # the shared login alone cannot take over a role
     await p.link(key="pldk_wrong", expect=403)
     out = await p.link(key=key)
-    assert out == {"person": p.email, "names": [p.human], "decision_maker": True}
+    assert out == {"person": p.email, "names": [p.human], "decision_maker": True, "passkeys": []}
     listed = (await p.client.get("/api/decision-makers")).json()
     assert p.email in listed and p.human not in listed
     r = await p.answer(asked["id"], p.human, key)                  # either name works now
@@ -97,7 +97,7 @@ async def test_unlinking_leaves_the_role_with_the_person_and_needs_the_key(p):
     key = _grant(p.human)
     await p.link(key=key)
     await p.link(method="DELETE", expect=403)
-    assert (await p.link(method="DELETE", key=key)) == {"person": p.email, "names": [], "decision_maker": True}
+    assert (await p.link(method="DELETE", key=key)) == {"person": p.email, "names": [], "decision_maker": True, "passkeys": []}
     asked = await p.ask(needs_decision=True)
     assert (await p.answer(asked["id"], p.human, key)).status_code == 403
 
@@ -138,3 +138,11 @@ async def test_a_decision_works_without_any_sign_in(d):  # noqa: F811
     """Other hosts lose only the prefilled name and linking: the key is what proves a decision maker."""
     asked = await d.ask(needs_decision=True)
     assert (await d.answer(asked["id"], d.boss, d.key)).status_code == 200
+
+
+@pytest.mark.anyio
+async def test_linking_the_same_name_again_keeps_the_role(p):
+    await p.client.post("/api/agents", json={"agent_id": p.email, "owner": "t", "repo": "dashboard"})
+    key = _grant(p.email)
+    await p.link(key=key)
+    assert (await p.link(key=key))["decision_maker"] is True

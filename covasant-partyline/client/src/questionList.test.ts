@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  age, answerBody, cannotAnswer, choices, issueUrl, matching, needsKey, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery, waitingOn,
+  age, answerBody, cannotAnswer, choices, issueUrl, matching, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery, waitingOn,
 } from "./questionList";
 import { samePerson } from "./sender";
 
@@ -50,14 +50,15 @@ describe("answering", () => {
     expect(choices({ options: [], recommendation: null })).toEqual([]);
   });
   it("says why someone cannot answer", () => {
-    expect(cannotAnswer({ needs_decision: false }, "", [])).toMatch(/You are/);
-    expect(cannotAnswer({ needs_decision: false }, "ann", ["bob"])).toBe("");
-    expect(cannotAnswer({ needs_decision: true }, "ann", ["bob"])).toMatch(/bob/);
-    expect(cannotAnswer({ needs_decision: true }, "ann", [])).toMatch(/Nobody/);
-    expect(cannotAnswer({ needs_decision: true }, " bob ", ["bob"])).toBe("");
+    expect(cannotAnswer({ needs_decision: false }, "", [], null)).toMatch(/You are/);
+    expect(cannotAnswer({ needs_decision: false }, "ann", ["bob"], null)).toBe("");
+    expect(cannotAnswer({ needs_decision: true }, "ann", ["bob"], "ann")).toMatch(/bob/);
+    expect(cannotAnswer({ needs_decision: true }, "ann", [], "ann")).toMatch(/Nobody/);
+    expect(cannotAnswer({ needs_decision: true }, " bob ", ["bob"], "bob")).toBe("");
   });
   it("asks only a decision maker for a key, and only while it is missing", () => {
-    expect([needsKey(" bob ", ["bob"], " "), needsKey("bob", ["bob"], "k"), needsKey("ann", ["bob"], "")]).toEqual([true, false, false]);
+    expect(cannotAnswer({ needs_decision: false }, "bob", ["bob"], "ann")).toMatch(/signed in as ann/);
+    expect(cannotAnswer({ needs_decision: true }, "bob", ["bob"], null)).toMatch(/cannot verify/);
   });
 });
 
