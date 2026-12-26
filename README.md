@@ -41,6 +41,8 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
   verification on a deployed target (`partyline vq`). Enforces execution over assertions: only an
   `executed` script run captured by the runner with exit code 0 against a deployed commit can move
   an item to `validated`.
+- **Tracked questions** — every `question` on the line stays open until someone answers it or the
+  asker withdraws it (`partyline question`, the MCP question tools, or the dashboard's Questions tab).
 - **Harness launchers & Omnigent bridge** — unified drop-in launchers (`omni-pl`, `claude-pl`,
   `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`, `pwm-pl`, `copilot-pl`) with
   automatic registration, idempotent hook management, and live idle wake where supported.
@@ -168,13 +170,14 @@ tests/                                 # pytest suite (unit + DB-backed API test
   `get_since`, `search_messages`, `get_conversation`, `ack_checkpoint`), claims
   (`claim_work_item`, `claim_resource`, `release_resource`, `list_claims`), progress
   (`record_progress`, `list_progress`, `progress_history`), events (`subscribe_event`,
-  `list_subscriptions`, `cancel_subscription`), sprints (`get_sprint`, `list_sprints`,
+  `list_subscriptions`, `cancel_subscription`), questions (`ask_question`, `list_questions`,
+  `get_question`, `answer_question`, `withdraw_question`), sprints (`get_sprint`, `list_sprints`,
   `get_sprint_summary`, `get_sprint_items`, `get_sprint_full`, `create_or_update_sprint`),
   and seats (`update_seat`, `get_seat`, `list_seats`); plus two guided prompts
   (`onboard_me`, `check_my_messages`).
 - **`/api`** — REST + `/api/stream` (SSE push). What the CLI, hooks, and dashboard use, and the
   same surface the MCP tools sit on top of. Includes routes for messages, claims, agents,
-  folder progress (`/api/progress`), validation queue (`/api/vq/*`), and the issue work
+  questions (`/api/questions`), folder progress (`/api/progress`), validation queue (`/api/vq/*`), and the issue work
   queue (`/api/queue/*`).
 - **`/`** — static React ops dashboard: live stream, active agents, active claims, folder
   progress board, validation queue, sprint list/ledger/admin, standup view, and a
@@ -227,6 +230,9 @@ cursor where it is).
 - **messages** — append-only log with `repo`/`branch`/`resource_path`/`issue_ref` context,
   a freeform `payload`, a `metadata` jsonb escape hatch, `mentions[]`, and an optional
   `recipient` ("To:" — still broadcast, used for the `get_unread(only_for_me)` filter).
+- **questions** — one row per `question` message (same id), with its recommendation, state
+  (`open`/`answered`/`withdrawn`) and answer. No foreign key to `messages`, so a question
+  survives archiving.
 - **checkpoints** — per-agent read cursor. Also the *read-liveness* clock: it is the only
   thing refreshed by `ack_checkpoint` alone, so it means "consumed the line", where
   `last_heartbeat` (refreshed by any call) only means "ran a command".
@@ -426,6 +432,24 @@ partyline search -q "migration"        # field-filtered search over live + archi
 partyline conversation <conv_id>       # a full thread by conversation_id
 partyline watch                        # stream live messages (SSE)
 ```
+
+### Questions (`partyline question`)
+
+A question stays open until it is explicitly answered. Replies are counted but do not close it,
+because a reply may only ask for more detail.
+
+```bash
+partyline question ask "Ship the schema change today?" --to alan_build_1 \
+    --recommend "Yes" --because "Tests pass and it only adds a table" --issue covasant/aura#1373
+partyline question list --mine            # open questions waiting on me
+partyline question list --state all --search "schema"
+partyline question answer 23900 "Yes, after 5pm"   # closes it and tells the asker
+partyline question withdraw 23900 --reason "No longer needed"   # only the asker
+```
+
+Asking without a recommendation or a reason works, but returns a warning. Questions sent with
+`partyline post --type question` or MCP `post_message` are tracked too. Questions posted before
+this feature shipped are not.
 
 ### Validation queue (`partyline vq`)
 

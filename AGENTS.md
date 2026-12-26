@@ -70,6 +70,9 @@ full runbook):
   untriaged/excluded intake. An item is pullable only when enrolled + mirrored + triaged.
 - `partyline work release --issue o/r#N` — hand work back.
 - `partyline vq enqueue|next|run|record|retire` — evidence-bound deployed-validation queue.
+- `partyline question ask|list|show|answer|withdraw` — tracked questions. Ask with
+  `--recommend` and `--because`; `question list --mine` shows what is waiting on you. Only
+  `question answer` closes one: a reply does not.
 - `partyline standup [--all] [--markdown]` — per-person shipped / in-flight / blocked rollup.
 - `partyline emit|events|subscribe|unsubscribe` — domain events (deploy.completed, …).
 

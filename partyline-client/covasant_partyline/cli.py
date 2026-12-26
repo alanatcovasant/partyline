@@ -992,6 +992,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_progress_parser(sub)
     from .vq import add_parser as add_vq_parser
     add_vq_parser(sub)
+    from .question import add_parser as add_question_parser
+    add_question_parser(sub)
     from .workq import add_parser as add_workq_parser
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser

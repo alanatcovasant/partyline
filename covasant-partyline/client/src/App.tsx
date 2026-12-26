@@ -8,12 +8,15 @@ import {
 } from "./agentRoster";
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
+import { Questions } from "./Questions";
+import { NO_QUESTIONS, type QuestionCounts } from "./questionList";
+import { explainPostFailure, useSender } from "./sender";
 import { SprintLedger } from "./SprintLedger";
 import { SprintAdmin } from "./SprintAdmin";
 import { StandupView } from "./StandupView";
 import { DocsView } from "./DocsView";
 
-type DashboardTab = "stream" | "sprint" | "admin" | "tasks" | "vq" | "fleet" | "diag" | "standup";
+type DashboardTab = "stream" | "questions" | "sprint" | "admin" | "tasks" | "vq" | "fleet" | "diag" | "standup";
 
 type Message = {
   id: number;
@@ -283,81 +286,26 @@ const MESSAGE_TYPES = [
   "done", "ack", "escalation", "summary",
 ] as const;
 
-/** Turn a rejected post into something the composer can act on.
- *
- *  The server refuses a recipient that has never registered — that is a typo, and a
- *  typo'd handoff is undeliverable forever — and names the ids it probably meant. "HTTP
- *  400" alone would leave the human guessing at exactly the moment we know the answer. */
-async function explainPostFailure(r: Response): Promise<string> {
-  try {
-    const detail = (await r.json())?.detail;
-    if (detail?.error === "unknown_recipient") {
-      const near = detail.suggestions?.length
-        ? ` Did you mean: ${detail.suggestions.join(", ")}?`
-        : "";
-      return `No agent has ever registered as "${detail.recipient}", so this could never be delivered.${near}`;
-    }
-    if (typeof detail === "string") return detail;
-  } catch {
-    /* fall through to the status code */
-  }
-  return `HTTP ${r.status}`;
-}
-
 /** Compose box: lets a human post to the line. Broadcast like any other message —
  *  agents see it via SSE push or their next get_unread poll. `@name` in the text
  *  becomes a mention (so only_for_me filters catch it). */
 function Compose({ agents }: { agents: Agent[] }) {
-  const [from, setFrom] = useState(() => localStorage.getItem("partyline.from") ?? "");
+  const { from, setFrom, me, register } = useSender();
   const [type, setType] = useState<string>("status");
   const [to, setTo] = useState("");
   const [tagEveryone, setTagEveryone] = useState(false);
   const [text, setText] = useState("");
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  // The workspace-SSO identity, once resolved. Held in state so the "use my name" button
-  // can offer it on demand — the auto-prefill below only fires for an empty box on load.
-  const [me, setMe] = useState<string | null>(null);
-
-  // Prefill "from" with the workspace-SSO user (Databricks Apps forwards their identity;
-  // see GET /api/whoami). Only fills a still-empty field, so a remembered/typed value and
-  // in-flight edits always win. Nulls (local dev, M2M) just leave the placeholder.
-  useEffect(() => {
-    let cancelled = false;
-    fetch("/api/whoami")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((who) => {
-        const name = who?.user_name || who?.email;
-        if (cancelled || !name) return;
-        setMe(name);
-        setFrom((current) => (current ? current : name));
-      })
-      .catch(() => {}); // best-effort: identity prefill never blocks composing
-    return () => {
-      cancelled = true;
-    };
-  }, []);
 
   async function send(e: React.FormEvent) {
     e.preventDefault();
     if (!from.trim() || !text.trim() || busy) return;
     setBusy(true);
     setError(null);
-    localStorage.setItem("partyline.from", from.trim());
     const mentions = [...text.matchAll(/@([\w-]+)/g)].map((m) => m[1]);
     try {
-      // Auto-register the human sender (idempotent upsert) so dashboard posters
-      // appear in Active agents like everyone else on the line.
-      await fetch("/api/agents", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({
-          agent_id: from.trim(),
-          owner: from.trim(),
-          repo: "dashboard",
-          display_name: `${from.trim()} (human, via dashboard)`,
-        }),
-      }).catch(() => {}); // best-effort: never block the message on presence
+      await register();
       const r = await fetch("/api/messages", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -1164,12 +1112,12 @@ export function App() {
   const [subTab, setSubTab] = useState<DashboardTab>(() => {
     const p = new URLSearchParams(window.location.search);
     const t = p.get("tab") as DashboardTab;
-    if (t && ["stream", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup"].includes(t)) return t;
+    if (t && ["stream", "questions", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup"].includes(t)) return t;
     if (p.has("task") || p.has("folder")) return "tasks";
     if (p.has("sprint")) return "sprint";
     try {
       const saved = localStorage.getItem("partyline.dashboardTab") as DashboardTab;
-      if (saved && ["stream", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup"].includes(saved)) return saved;
+      if (saved && ["stream", "questions", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup"].includes(saved)) return saved;
     } catch {}
     return "stream";
   });
@@ -1184,6 +1132,8 @@ export function App() {
     claimed: 0,
     retired: 0,
   });
+
+  const [questionCounts, setQuestionCounts] = useState<QuestionCounts>(NO_QUESTIONS);
 
   const handleSelectSubTab = (tab: DashboardTab) => {
     setSubTab(tab);
@@ -1304,6 +1254,7 @@ export function App() {
       getJSON<Diagnostics>("/api/diagnostics/agents?sample_size=25")
         .then(setDiag).catch(() => {});
       getJSON<Health>("/api/health").then(setHealth).catch(() => {});
+      getJSON<QuestionCounts>("/api/questions/counts").then(setQuestionCounts).catch(() => {});
       getJSON<Array<{ state: string }>>("/api/vq/items?limit=1000")
         .then((rows) => {
           const counts: VqCounts = {
@@ -1347,6 +1298,16 @@ export function App() {
       document.removeEventListener("visibilitychange", arm);
     };
   }, [pullNew, pollMs, refreshAgents]);
+
+  // Asking and answering both post a message, so a new message is when the open count can change.
+  const newestMessageId = messages.length ? messages[messages.length - 1].id : 0;
+  useEffect(() => {
+    if (!newestMessageId) return;
+    const t = setTimeout(() => {
+      getJSON<QuestionCounts>("/api/questions/counts").then(setQuestionCounts).catch(() => {});
+    }, 250);
+    return () => clearTimeout(t);
+  }, [newestMessageId]);
 
   // 1s tick so "Xs ago" ages stay live between polls.
   useEffect(() => {
@@ -1623,6 +1584,18 @@ export function App() {
             </button>
             <button
               type="button"
+              className={subTab === "questions" ? "active" : ""}
+              onClick={() => handleSelectSubTab("questions")}
+            >
+              ❓ Questions
+              {questionCounts.open > 0 && (
+                <span className="tab-badge tab-badge-warn" title={`${questionCounts.open} waiting for an answer`}>
+                  {questionCounts.open} open
+                </span>
+              )}
+            </button>
+            <button
+              type="button"
               className={subTab === "sprint" ? "active" : ""}
               onClick={() => handleSelectSubTab("sprint")}
             >
@@ -1691,6 +1664,10 @@ export function App() {
         {/* Focused Tab Content */}
         {subTab === "stream" && (
           <MessageStream agents={agents} messages={messages} />
+        )}
+
+        {subTab === "questions" && (
+          <Questions agents={agents.map((a) => a.agent_id)} newestMessageId={newestMessageId} />
         )}
 
         {subTab === "sprint" && (

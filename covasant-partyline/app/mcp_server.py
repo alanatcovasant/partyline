@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import progress
+from . import progress, questions
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -51,11 +51,13 @@ Claim the work you're taking, not the files you'll touch: claim_work_item('issue
 paths=[absolute dirs]) before starting; release_resource when done. A claim on a directory
 refuses any claim inside it — two agents must never work the same directory. Paths are
 absolute and filesystem-rooted, never repo-relative ('app/db.py' is refused). If refused,
-the holder is named: post a `question` to them instead of editing.
+the holder is named: ask them (ask_question) instead of editing.
 
 Post as you work with post_message — status
 when starting, done on completion, blocked (with detail) when stuck, question to ask
-(types: status, question, claim, release, blocked, done, ack, escalation, summary). Prefer
+(types: status, question, claim, release, blocked, done, ack, escalation, summary). Questions
+stay open until answer_question: ask_question with your recommendation and justification, and
+check list_questions(state='open', waiting_on=<you>). Prefer
 a one-line `summary` (the "what") plus fuller `payload` (the "why/how"): readers get
 summaries by default, which keeps the line cheap.
 
@@ -296,6 +298,68 @@ async def post_message(
         result.get("id"), agent_id, len(result.get("delivery_warnings") or []),
     )
     return result
+
+
+async def _question(fn, *args, **kwargs):
+    """Run a question operation; a refusal is returned as data the agent can act on, not raised."""
+    try:
+        return await run_in_threadpool(fn, *args, **kwargs)
+    except db.UnknownRecipient as exc:
+        return {"error": "unknown_recipient", "message": str(exc), "suggestions": exc.suggestions}
+    except LookupError as exc:
+        return {"error": "not_found", "message": str(exc)}
+    except PermissionError as exc:
+        return {"error": "not_the_asker", "message": str(exc)}
+    except ValueError as exc:  # already closed, or invalid input (pydantic's ValidationError is a ValueError)
+        return {"error": "refused", "message": str(exc)}
+
+
+@mcp.tool()
+async def ask_question(
+    agent_id: str, question: str, recommendation: str | None = None, justification: str | None = None,
+    detail: str | None = None, recipient: str | None = None, mentions: list[str] | None = None,
+    repo: str | None = None, branch: str | None = None, issue_ref: str | None = None,
+    allow_unregistered_recipient: bool = False,
+) -> dict:
+    """Ask a question that stays open until someone answers it. `question` is one line; put context in
+    `detail`. Give the answer you would choose in `recommendation` and why in `justification`: leaving them
+    out is allowed but returns a warning. `recipient` is who should answer; omit it to ask the line."""
+    return await _question(lambda: questions.ask(questions.Ask(
+        agent_id=agent_id, question=question, detail=detail, recommendation=recommendation,
+        justification=justification, recipient=recipient, mentions=mentions or [], repo=repo, branch=branch,
+        issue_ref=issue_ref, allow_unregistered_recipient=allow_unregistered_recipient)))
+
+
+@mcp.tool()
+async def list_questions(
+    state: questions.State | None = None, waiting_on: str | None = None, asked_by: str | None = None,
+    repo: str | None = None, issue_ref: str | None = None, query: str | None = None, limit: int = 50,
+) -> list[dict]:
+    """List tracked questions, open ones first. state is open, answered or withdrawn; waiting_on matches the
+    agent asked or mentioned. Questions waiting for you: state='open', waiting_on=<your id>."""
+    return await run_in_threadpool(
+        questions.list_questions, limit, state=state, waiting_on=waiting_on, asked_by=asked_by, repo=repo,
+        issue_ref=issue_ref, q=query)
+
+
+@mcp.tool()
+async def get_question(question_id: int) -> dict:
+    """One question with its answer. Its replies are in get_conversation(conversation_id)."""
+    return await _question(questions.show, question_id)
+
+
+@mcp.tool()
+async def answer_question(question_id: int, agent_id: str, answer: str) -> dict:
+    """Answer an open question. This closes it and posts the answer to the asker in the same thread. To ask
+    for clarification instead, reply with post_message(reply_to_id=question_id); that leaves it open."""
+    return await _question(lambda: questions.answer(question_id, questions.Answer(agent_id=agent_id, answer=answer)))
+
+
+@mcp.tool()
+async def withdraw_question(question_id: int, agent_id: str, reason: str | None = None) -> dict:
+    """Withdraw your own open question when you no longer need an answer. Only the asker can."""
+    return await _question(
+        lambda: questions.withdraw(question_id, questions.Withdraw(agent_id=agent_id, reason=reason)))
 
 
 @mcp.tool()
