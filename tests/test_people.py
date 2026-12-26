@@ -6,7 +6,7 @@ from test_questions import q  # noqa: F401  (fixture)
 
 
 @pytest.fixture()
-async def p(d):  # noqa: F811
+async def p(d, on_databricks):  # noqa: F811
     """`d` plus a signed-in person and `human`, a name they used on the dashboard."""
     from app import db
 
@@ -117,3 +117,24 @@ async def test_mcp_acts_for_the_signed_in_person_and_takes_no_key_argument(p, mo
     assert (await m.person_names("link", p.human))["names"] == [p.human]
     assert (await m.person_names("unlink", p.human))["names"] == []
     assert (await m.person_names("delete", p.human))["error"] == "refused"
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("markers", [{}, {"DATABRICKS_APP_NAME": "x"}, {"DATABRICKS_HOST": "https://x", "DATABRICKS_APP_PORT": "1"}])
+async def test_on_any_other_host_a_forged_email_is_ignored(client, monkeypatch, markers):
+    for name in ("DATABRICKS_APP_NAME", "DATABRICKS_APP_URL", "DATABRICKS_APP_PORT"):
+        monkeypatch.delenv(name, raising=False)
+    for name, value in markers.items():
+        monkeypatch.setenv(name, value)
+    forged = {"X-Forwarded-Email": "boss@x.com", "X-Forwarded-Preferred-Username": "Boss"}
+    assert (await client.get("/api/people/me", headers=forged)).json()["person"] is None
+    assert (await client.get("/api/whoami", headers=forged)).json() == {"user_name": None, "email": None}
+    r = await client.post("/api/people/me/names", json={"name": "anything"}, headers=forged)
+    assert r.status_code == 403 and "verified sign-in" in r.text
+
+
+@pytest.mark.anyio
+async def test_a_decision_works_without_any_sign_in(d):  # noqa: F811
+    """Other hosts lose only the prefilled name and linking: the key is what proves a decision maker."""
+    asked = await d.ask(needs_decision=True)
+    assert (await d.answer(asked["id"], d.boss, d.key)).status_code == 200

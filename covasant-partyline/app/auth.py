@@ -19,12 +19,35 @@ app service principal (see db.py). Minting per-user Lakebase credentials is a fu
 from __future__ import annotations
 
 import logging
+import os
+from typing import NamedTuple
 
 from fastapi import Request
+
+from .config import strong_databricks_runtime
 
 log = logging.getLogger("partyline.auth")
 
 USER_TOKEN_HEADER = "x-forwarded-access-token"
+
+
+class SignIn(NamedTuple):
+    email: str | None = None
+    name: str | None = None
+
+
+def sign_in(headers) -> SignIn:
+    """Whose login made this request, or nothing when that is not proven.
+
+    This is the only place a sign-in is read, so that each host adds its own proof here (#117): Google IAP,
+    AWS ALB and Azure EasyAuth send a signed token, which has to be verified. Databricks Apps sends plain
+    headers. Those are trustworthy only behind its proxy, which overwrites whatever a caller sends; on any other
+    host a caller could put any email in them, so they are ignored there.
+    """
+    if not strong_databricks_runtime(os.environ):
+        return SignIn()
+    email = (headers.get("x-forwarded-email") or "").strip().lower()
+    return SignIn(email or None, headers.get("x-forwarded-preferred-username"))
 
 # Cache resolved identities for the life of the process to avoid a WorkspaceClient
 # round-trip on every request (tokens map stably to a user for their lifetime).

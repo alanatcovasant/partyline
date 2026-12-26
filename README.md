@@ -474,6 +474,9 @@ partyline person show                          # who you are signed in as, and y
 partyline person link human_alan --ask-key     # needs your decision key if a role is involved
 ```
 
+The sign-in is read only on Databricks Apps for now. On other hosts you type your name, linking is off, and
+the decision key works the same; #117 adds their sign-ins.
+
 Agents that use your login carry your email too. That is why the key is still needed, and why an agent's
 id cannot be linked.
 

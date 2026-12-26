@@ -113,3 +113,10 @@ async def client(started_app):
         base_url="http://test",
     ) as ac:
         yield ac
+
+
+@pytest.fixture()
+def on_databricks(monkeypatch):
+    """The runtime markers under which the proxy's sign-in headers are trusted."""
+    monkeypatch.setenv("DATABRICKS_APP_NAME", "partyline")
+    monkeypatch.setenv("DATABRICKS_APP_URL", "https://partyline.example")
