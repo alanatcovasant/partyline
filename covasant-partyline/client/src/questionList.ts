@@ -75,16 +75,14 @@ export function answerBody(q: Pick<Question, "options" | "recommendation">, chos
 }
 
 /** Why this person cannot answer this question, or "" when they can. */
-export function cannotAnswer(q: Pick<Question, "needs_decision">, me: string, deciders: string[]): string {
+export function cannotAnswer(q: Pick<Question, "needs_decision">, me: string, deciders: string[], person: string | null): string {
   if (!me.trim()) return "Fill in “You are” to answer.";
+  if (deciders.includes(me.trim()) && me.trim() !== person)
+    return person ? `You are signed in as ${person}, so you cannot answer as ${me.trim()}.`
+      : "This site cannot verify who is signed in yet, so a decision maker answers with the partyline command.";
   if (q.needs_decision && !deciders.includes(me.trim()))
     return deciders.length ? `Only a decision maker can answer this: ${deciders.join(", ")}.` : "Nobody is a decision maker yet, so this cannot be answered.";
   return "";
-}
-
-/** Whether this person still has to give their decision key before they can answer. */
-export function needsKey(me: string, deciders: string[], key: string): boolean {
-  return deciders.includes(me.trim()) && !key.trim();
 }
 
 /** The options typed one per line, without blanks. */

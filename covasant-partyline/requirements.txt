@@ -11,6 +11,8 @@ databricks-sdk>=0.81.0
 # GCP Cloud SQL IAM login (PARTYLINE_DB_AUTH=gcp-iam, #126). Imported lazily; small.
 google-auth>=2.35
 pydantic>=2.7
+# Verifies passkeys (#142), so a person never pastes a key.
+webauthn>=3,<4
 
 # OpenTelemetry — measure latency, trace blocking operations
 opentelemetry-api>=1.27

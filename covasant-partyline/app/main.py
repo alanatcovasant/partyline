@@ -251,6 +251,7 @@ _ACTIVITY_PREFIXES = (
     ("/api/health", "reporting"),
     ("/api/whoami", "reporting"),
     ("/api/people", "reporting"),
+    ("/api/passkeys", "reporting"),
     ("/api/messages", "messaging"),
     ("/api/questions", "messaging"),
     ("/api/stream", "messaging"),

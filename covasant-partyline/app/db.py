@@ -417,6 +417,31 @@ CREATE TABLE IF NOT EXISTS person_names (
     linked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Passkeys of decision makers, and the short sessions they give a browser (#142). Only public keys and hashes are
+-- stored. A challenge is used once. See app/passkeys.py.
+CREATE TABLE IF NOT EXISTS passkeys (
+    credential_id TEXT        PRIMARY KEY,
+    person        TEXT        NOT NULL,
+    public_key    BYTEA       NOT NULL,
+    sign_count    BIGINT      NOT NULL DEFAULT 0,
+    label         TEXT        NOT NULL,
+    created_at    TIMESTAMPTZ NOT NULL DEFAULT now(),
+    last_used_at  TIMESTAMPTZ
+);
+CREATE TABLE IF NOT EXISTS passkey_challenges (
+    challenge        TEXT        PRIMARY KEY,
+    person           TEXT        NOT NULL,
+    kind             TEXT        NOT NULL CHECK (kind IN ('register', 'login')),
+    added_with_proof BOOLEAN     NOT NULL DEFAULT false,
+    expires_at       TIMESTAMPTZ NOT NULL
+);
+CREATE TABLE IF NOT EXISTS person_sessions (
+    token_hash TEXT        PRIMARY KEY,
+    person     TEXT        NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL
+);
+
 CREATE TABLE IF NOT EXISTS checkpoints (
     agent_id             TEXT PRIMARY KEY,
     last_read_message_id BIGINT NOT NULL DEFAULT 0,

@@ -44,12 +44,13 @@ def names_of(conn, agent_id: str) -> list[str]:
 
 
 def me(person: str | None) -> dict:
-    from . import db, deciders
+    from . import db, deciders, passkeys
 
     if not person:
-        return {"person": None, "names": [], "decision_maker": False}
+        return {"person": None, "names": [], "decision_maker": False, "passkeys": []}
     with db.get_pool().connection() as conn:
-        return {"person": person, "names": names_of(conn, person)[1:], "decision_maker": person in deciders.names(conn)}
+        return {"person": person, "names": names_of(conn, person)[1:], "decision_maker": person in deciders.names(conn),
+                "passkeys": passkeys.listed(conn, person)}
 
 
 def _signed_in(person: str | None) -> str:
@@ -83,7 +84,7 @@ def link(person: str | None, name: str, key: str | None = None) -> dict:
         conn.execute("""INSERT INTO agents (agent_id, owner, repo, display_name) VALUES (%s, %s, %s, %s)
                         ON CONFLICT (agent_id) DO NOTHING""", (person, person, HUMAN_REPO, f"{person} (human, via dashboard)"))
         if holder == person:
-            deciders.revoke(conn, name)
+            conn.execute("DELETE FROM decision_makers WHERE agent_id = %s", (name,))  # not revoke(): that resolves to the person
         elif holder == name:
             conn.execute("UPDATE decision_makers SET agent_id = %s WHERE agent_id = %s", (person, name))
         conn.execute("INSERT INTO person_names (name, person) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING", (name, person))

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { confirmPresence, currentSession, forgetOldKeys, forgetSession, PROOF_HEADER, type Passkey } from "./passkey";
 import { QuestionCard } from "./QuestionCard";
 import {
   matching, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery,
@@ -11,7 +12,6 @@ const EMPTY_ASK = { question: "", detail: "", options: "", recommendation: "", j
 const EMPTY_TEXT: Record<QuestionView, string> = {
   mine: "Nothing is waiting on you.", decisions: "No decisions are waiting.", all: "No questions are waiting for an answer.",
 };
-const keySlot = (name: string) => `partyline.decisionKey.${name.trim()}`;
 
 async function get<T>(url: string): Promise<T> {
   const r = await fetch(url);
@@ -21,14 +21,13 @@ async function get<T>(url: string): Promise<T> {
 
 /** Questions on the line: what is still waiting for an answer, and what was decided. */
 export function Questions({ agents, newestMessageId }: { agents: string[]; newestMessageId: number }) {
-  const { from, setFrom, me, names, setNames, register } = useSender();
+  const { from, setFrom, me, names, setNames, passkeys, setPasskeys, register } = useSender();
   const [filters, setFilters] = useState<QuestionFilters>(NO_FILTERS);
   const [page, setPage] = useState(0);
   const [items, setItems] = useState<Question[]>([]);
   const [counts, setCounts] = useState<QuestionCounts>(NO_QUESTIONS);
   const [waiting, setWaiting] = useState<Record<QuestionView, number>>({ mine: 0, decisions: 0, all: 0 });
   const [deciders, setDeciders] = useState<string[]>([]);
-  const [decisionKey, setDecisionKey] = useState("");
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [asking, setAsking] = useState(false);
@@ -41,7 +40,7 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
   const name = me ? samePerson(from, me, names).trim() : from.trim(); // a linked name is the same person
   const isDecider = deciders.includes(name);
 
-  useEffect(() => setDecisionKey(localStorage.getItem(keySlot(name)) ?? ""), [name]);
+  useEffect(forgetOldKeys, []);
   // Nobody to be "for", so the view would silently show everything.
   useEffect(() => {
     if (!name) setFilters((f) => (f.view === "mine" ? { ...f, view: "all" } : f));
@@ -82,10 +81,26 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
     setPage(0);
   }
 
-  function saveKey(value: string) {
-    setDecisionKey(value);
-    if (value.trim()) localStorage.setItem(keySlot(name), value.trim());
-    else localStorage.removeItem(keySlot(name));
+  /** Send something only this decision maker may do, asking for their passkey when there is no session yet. */
+  async function proven(url: string, init: RequestInit): Promise<Response> {
+    if (!isDecider || !me || name !== me) return fetch(url, init);
+    const attempt = (proof: string) => fetch(url, { ...init, headers: { ...init.headers, [PROOF_HEADER]: proof } });
+    const kept = currentSession(me);
+    if (kept) {
+      const r = await attempt(kept);
+      if (r.status !== 403) return r;
+      forgetSession(me); // ended on the server, for example because a passkey was removed
+    }
+    const session = await confirmPresence(me);
+    void loadPerson();
+    return attempt(session);
+  }
+
+  async function loadPerson() {
+    const person = await get<{ names: string[]; passkeys: Passkey[] }>("/api/people/me").catch(() => null);
+    if (!person) return;
+    setNames(person.names);
+    setPasskeys(person.passkeys);
   }
 
   async function post(path: string, body: object, done: string): Promise<boolean> {
@@ -94,9 +109,8 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
     setNotice(null);
     try {
       await register();
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (isDecider && decisionKey.trim()) headers["X-Partyline-Decision-Key"] = decisionKey.trim();
-      const r = await fetch(path, { method: "POST", headers, body: JSON.stringify({ agent_id: name, ...body }) });
+      const init = { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ agent_id: name, ...body }) };
+      const r = await (path.endsWith("/answer") ? proven(path, init) : fetch(path, init));
       if (!r.ok) throw new Error(await explainPostFailure(r));
       // Warnings help someone who asks; after an answer they would only be about the asker being away.
       const warnings: string[] = path === "/api/questions" ? (await r.json()).warnings ?? [] : [];
@@ -117,12 +131,9 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
     setBusy(true);
     setNotice(null);
     try {
-      const headers: Record<string, string> = { "Content-Type": "application/json" };
-      const key = localStorage.getItem(keySlot(me ?? "")) || localStorage.getItem(keySlot(other));
-      if (key) headers["X-Partyline-Decision-Key"] = key;
       const url = "/api/people/me/names";
-      const r = await fetch(method === "DELETE" ? `${url}?name=${encodeURIComponent(other)}` : url,
-        { method, headers, body: method === "POST" ? JSON.stringify({ name: other }) : undefined });
+      const r = await proven(method === "DELETE" ? `${url}?name=${encodeURIComponent(other)}` : url,
+        { method, headers: { "Content-Type": "application/json" }, body: method === "POST" ? JSON.stringify({ name: other }) : undefined });
       if (!r.ok) throw new Error(await explainPostFailure(r));
       const person = await r.json();
       setNames(person.names);
@@ -134,6 +145,30 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
     } finally {
       setBusy(false);
       void refresh();
+    }
+  }
+
+  /** Set up one more passkey, or forget one. */
+  async function changePasskey(gone?: Passkey) {
+    if (busy || !me) return;
+    if (gone && !window.confirm(`Remove the passkey "${gone.label}"? You confirm with another one next time, or set one up again.`)) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      if (gone) {
+        const r = await proven(`/api/passkeys?id=${encodeURIComponent(gone.id)}`, { method: "DELETE" });
+        if (!r.ok) throw new Error(await explainPostFailure(r));
+        forgetSession(me);
+      } else {
+        if (!currentSession(me)) await confirmPresence(me);
+        await confirmPresence(me, true);
+      }
+      await loadPerson();
+      setNotice({ ok: true, text: gone ? "Passkey removed." : "Passkey added." });
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -186,12 +221,6 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
         {me && me !== from && (
           <button type="button" className="btn-tiny" onClick={() => setFrom(me)}>Use {me}</button>
         )}
-        {isDecider && (
-          <label title="Proves you are this decision maker. Kept in this browser only.">
-            Decision key{" "}
-            <input type="password" autoComplete="off" value={decisionKey} onChange={(e) => saveKey(e.target.value)} />
-          </label>
-        )}
       </div>
 
       {me && name === me && (
@@ -215,6 +244,20 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
               <button type="button" className="btn-tiny" onClick={() => setLinking(null)}>Cancel</button>
             </form>
           )}
+        </div>
+      )}
+
+      {me && name === me && isDecider && passkeys.length > 0 && (
+        <div className="question-meta">
+          <span>Your passkeys:</span>
+          {passkeys.map((k) => (
+            <span key={k.id} title={k.last_used_at ? `last used ${new Date(k.last_used_at).toLocaleString()}` : undefined}>
+              {k.label}, added {new Date(k.created_at).toLocaleString()}{" "}
+              <button type="button" className="btn-tiny" disabled={busy} aria-label={`Remove passkey ${k.label}`}
+                      onClick={() => void changePasskey(k)}>✕</button>
+            </span>
+          ))}
+          <button type="button" className="btn-tiny" disabled={busy} onClick={() => void changePasskey()}>Add a passkey</button>
         </div>
       )}
 
@@ -289,7 +332,7 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
         </div>
       )}
       {items.map((q) => (
-        <QuestionCard key={q.id} q={q} me={name} deciders={deciders} decisionKey={decisionKey} saveKey={saveKey} busy={busy} post={post} />
+        <QuestionCard key={q.id} q={q} me={name} person={me} deciders={deciders} confirmed={!!me && !!currentSession(me)} busy={busy} post={post} />
       ))}
 
       {pages > 1 && (
