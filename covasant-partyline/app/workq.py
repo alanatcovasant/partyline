@@ -208,7 +208,10 @@ def _scope_sql(queue: str | None, agent_repo: str) -> tuple[str, list]:
 
 
 def _key(r):
-    return (r["band"], r["points"], r["gh_created_at"] or _FAR, r["source_ref"])
+    """The Python twin of `_ORDER`, NULLS LAST included: a seat can directly claim an untriaged issue, so a
+    resumed unit may hold rows with no band or points, and None does not compare with an int."""
+    return (r["band"] is None, r["band"] or 0, r["points"] is None, r["points"] or 0,
+            r["gh_created_at"] or _FAR, r["source_ref"])
 
 
 def form_clusters(ready: list[dict]) -> list[list[dict]]:
@@ -242,7 +245,7 @@ def _unit(members: list[dict], resumed: bool, conn) -> dict:
     rows.sort(key=_key)
     lead = rows[0]
     return {**lead, "resumed": resumed,
-            "cluster_priority": min(r["band"] for r in rows), "cluster_points": sum(r["points"] or 0 for r in rows),
+            "cluster_priority": min((r["band"] for r in rows if r["band"] is not None), default=None), "cluster_points": sum(r["points"] or 0 for r in rows),
             "members": [{k: r[k] for k in ("source_ref", "title", "url", "band", "points", "state")} for r in rows]}
 
 
