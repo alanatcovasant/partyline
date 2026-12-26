@@ -17,7 +17,7 @@ async def test_health(client):
 
 
 @pytest.mark.anyio
-async def test_whoami_echoes_forwarded_identity(client):
+async def test_whoami_echoes_forwarded_identity(client, on_databricks):
     """Databricks Apps forward the SSO user's identity headers; /api/whoami surfaces them."""
     resp = await client.get(
         "/api/whoami",

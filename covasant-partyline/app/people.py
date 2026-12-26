@@ -1,7 +1,6 @@
 """One person, several names (#142): a person IS their sign-in email; other names they used are linked to it.
 
-Databricks Apps puts the signed-in email on every request and replaces any value a caller sends. It says whose login
-is used, not that the person is at the keyboard: agents that share the login carry the same email. So a link that
+The email comes from `auth.sign_in`, which knows what each host can prove. It says whose login is used, not that the person is at the keyboard: agents that share the login carry the same email. So a link that
 involves a decision maker also needs that seat's key (deciders.py), and an agent's id can never be linked.
 
 Linked names share one role and one inbox: messages and questions put to any of them are addressed to the person.
@@ -9,12 +8,13 @@ This is separate from `owner_aliases`, which agents fill in themselves and which
 """
 from __future__ import annotations
 
-EMAIL_HEADER = "x-forwarded-email"
+from .auth import sign_in
+
 HUMAN_REPO = "dashboard"  # what the dashboard registers people under; agents register a real repo
 
 
 def signed_in(headers) -> str | None:
-    return (headers.get(EMAIL_HEADER) or "").strip().lower() or None
+    return sign_in(headers).email
 
 
 def resolve(conn, ids: list[str]) -> dict[str, str]:
@@ -54,7 +54,7 @@ def me(person: str | None) -> dict:
 
 def _signed_in(person: str | None) -> str:
     if not person:
-        raise PermissionError("this request carries no sign-in email, so there is no person to link a name to")
+        raise PermissionError("this request has no verified sign-in, so there is no person to link a name to")
     return person
 
 

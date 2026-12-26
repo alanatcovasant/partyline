@@ -4,8 +4,8 @@
 
 Requirements: as validate_decision_makers.py (database owner's profile; PARTYLINE_PG_CONNINFO for a local app).
 
-Positive: a question put to a linked name waits on the person, and the person's key answers it under either name.
-Negative: before linking, the same answer is refused; an agent's id cannot be linked; a login that belongs to a
+Positive: a question put to a linked name waits on the person, and the person's key answers it under either name; on Databricks the caller's sign-in is known.
+Negative: on a local app a forged sign-in header is ignored; before linking, the same answer is refused; an agent's id cannot be linked; a login that belongs to a
 decision maker cannot link a name without the key; an unknown name is refused.
 The link used here is written straight to the database for a made-up person, because the app only links names to the
 login that calls it, and this must not touch the caller's own names. Linking through the app is covered by
@@ -71,6 +71,12 @@ def answer(question, name, key=None):
 
 s, mine = call("GET", "/api/people/me")
 check("the person routes are deployed", s == 200 and "names" in mine, f"{s} {str(mine)[:200]}")
+if LOCAL:
+    forged = urllib.request.Request(URL + "/api/people/me", headers={"X-Forwarded-Email": "forged@example.invalid"})
+    with urllib.request.urlopen(forged, timeout=30) as response:
+        check("NEG: away from Databricks a sign-in header is ignored", json.loads(response.read())["person"] is None)
+else:
+    check("POS: on Databricks the caller's verified sign-in is known", bool(mine.get("person")), str(mine))
 if failed:
     print("\nRESULT: FAIL")
     sys.exit(1)

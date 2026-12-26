@@ -23,7 +23,7 @@ from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
 from . import __build_host__, __build_timestamp__, __git_commit__, __version__, db
-from .auth import resolve_author
+from .auth import resolve_author, sign_in
 from .config import settings
 from .models import (
     Agent,
@@ -438,12 +438,10 @@ async def whoami(request: Request) -> dict:
     forward identity headers to us — independent of OBO (auth.py), which stays off. The proxy
     sets them on EVERY request made with a person's login, a CLI or agent call included, and
     replaces values a caller sends: they say whose login it is, not that the person is present.
-    Local dev sees nulls; the SPA treats null as "no prefill". No SDK call, no token.
+    Any other host, local dev included, sees nulls until it has its own proof (#117); the SPA treats null as "no prefill". No SDK call, no token.
     """
-    return {
-        "user_name": request.headers.get("x-forwarded-preferred-username"),
-        "email": request.headers.get("x-forwarded-email"),
-    }
+    who = sign_in(request.headers)
+    return {"user_name": who.name, "email": who.email}
 
 
 class PersonName(BaseModel):
