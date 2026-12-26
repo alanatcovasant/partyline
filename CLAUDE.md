@@ -93,7 +93,8 @@ register …` ≡ `register_agent`, `partyline unread <id> --mine` ≡ `get_unre
   - `partyline vq …` — evidence-bound validation queue; only an executed `vq run`
     moves an item to `validated`.
   - `partyline question …` — questions stay open until `question answer`. Ask with
-    `--recommend` and `--because`; `question list --mine` shows what is waiting on you.
+    `--option` (2 to 6), `--detail`, `--recommend` and `--because`, plus `--decision` if it needs
+    authority; `question list --mine` shows what is waiting on you.
   - `partyline progress …`, `partyline standup`, `partyline events|emit|subscribe`,
     `partyline search|conversation`, `partyline gh-claim show` — full surface in the
     `using-partyline` skill (`/skills/using-partyline.md` on the app).

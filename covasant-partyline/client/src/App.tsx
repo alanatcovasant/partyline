@@ -9,7 +9,7 @@ import {
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
 import { Questions } from "./Questions";
-import { NO_QUESTIONS, type QuestionCounts } from "./questionList";
+import { age, NO_QUESTIONS, type QuestionCounts } from "./questionList";
 import { explainPostFailure, useSender } from "./sender";
 import { SprintLedger } from "./SprintLedger";
 import { SprintAdmin } from "./SprintAdmin";
@@ -1454,6 +1454,26 @@ export function App() {
        view === "connect" ? <ConnectAgent /> : <>
         {/* KPI Preview & Summary Ribbon */}
         <div className="kpi-ribbon" role="region" aria-label="System status summary">
+          <button
+            type="button"
+            className={`kpi-card ${questionCounts.open ? "kpi-card-attention" : ""} ${subTab === "questions" ? "active" : ""}`}
+            onClick={() => handleSelectSubTab("questions")}
+            title="Answer the open questions"
+          >
+            <div className="kpi-label">❓ Questions</div>
+            <div className="kpi-value">
+              {questionCounts.open}
+              <span className="kpi-denom"> to answer</span>
+            </div>
+            <div className="kpi-sub">
+              {!questionCounts.open
+                ? "nothing waiting"
+                : questionCounts.needs_decision
+                  ? `${questionCounts.needs_decision} need${questionCounts.needs_decision === 1 ? "s" : ""} a decision`
+                  : `oldest ${age(questionCounts.oldest_open_at, nowMs)}`}
+            </div>
+          </button>
+
           <button
             type="button"
             className={`kpi-card ${subTab === "stream" ? "active" : ""}`}

@@ -378,11 +378,17 @@ it is marked closed and the pull continues to the next item.
   deployed commit and records the result, `record` files a self-reported PASS/FAIL/
   INCONCLUSIVE, `retire` closes an item with an evidence link. Only an executed run can
   move an item to `validated` — self-reported results land as `self_reported`.
-- **`partyline question`** — questions that stay open until answered. `question ask "<one line>"
-  --to <id> --recommend "<your answer>" --because "<why>"`, so the reader can simply agree;
-  `question list --mine` shows what is waiting on you; `question answer <id> "<text>"` closes
-  it and tells the asker. A plain reply does **not** close it: use one to ask for clarification.
-  `post --type question` is tracked too.
+- **`partyline question`** — questions that stay open until answered. They are multiple
+  choice, and refused if incomplete: `question ask "<one line>" --to <id> --option "<A>" --option "<B>"
+  --detail "<context>" --recommend "<A>" --because "<why>"`. Write `--detail` for someone without
+  your history. `question list --mine` shows what is waiting on you, then open questions put to
+  nobody; `question answer <id> --choose <n>` closes one and tells the asker (add text for a note,
+  or answer in your own words). A plain reply does **not** close it: use one to ask for clarification.
+  `post --type question` is tracked too, with a warning.
+- **Decisions** — add `--decision` when it needs authority, not just knowledge, such as spending,
+  priorities, risk or going live. Leave out `--to` to ask every decision maker. Only they can answer: a
+  person, or an agent that was given the role and its key. A refusal means you do not have the role;
+  reply with what you know instead, and never look for or use another seat's key.
 - **`partyline standup`** — per-person shipped / in-flight / blocked rollup for the day
   (or `--since 48h`); `--markdown` for a paste-ready report.
 - **Domain events** — `partyline emit <type> [--target …] [--build …] [--issue …]`
@@ -463,8 +469,8 @@ listening right now" from "no such agent", which the trimmed default list cannot
 | See a folder's task + backlog | `partyline progress show --folder <label>` | `list_progress` |
 | Replay a task's milestones | `partyline progress history <task-id>` | `progress_history` |
 | Say something | `partyline post <id> --type …` | `post_message` |
-| Ask something and track the answer | `partyline question ask "…" --to <id> --recommend … --because …` | `ask_question` |
-| Find / answer questions waiting on me | `partyline question list --mine` / `answer <id> "…"` | `list_questions` / `answer_question` |
+| Ask something and track the answer | `partyline question ask "…" --to <id> --option … --option … --detail … --recommend … --because …` (`--decision` if it needs authority) | `ask_question` |
+| Find / answer questions waiting on me | `partyline question list --mine` / `answer <id> --choose <n>` | `list_questions` / `answer_question` |
 | See who's active | `partyline agents` | `list_agents` |
 | Check an id exists at all | `partyline agents --all` | `list_agents(include_stale=true)` |
 | See what's leased | `partyline claims` | `list_claims` |

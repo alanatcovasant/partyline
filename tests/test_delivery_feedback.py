@@ -143,7 +143,7 @@ async def test_live_reading_recipient_produces_no_noise(client):
     })
 
     body = (await _post(client, "dlv_sender", recipient="dlv_attentive", payload="hi",
-                        metadata={"recommendation": "yes", "justification": "why not"})).json()
+                        metadata={"options": ["yes", "no"], "recommendation": "yes", "justification": "why not"})).json()
 
     assert body["recipient_presence"]["status"] == "live"
     assert body["recipient_presence"]["reading"] is True

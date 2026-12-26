@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import events, handoff, progress, questions, sprint, standup, vq, workq
+from . import deciders, events, handoff, progress, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -717,19 +717,23 @@ async def ask_question(body: questions.Ask, request: Request) -> dict:
 async def list_questions(
     state: questions.State | None = None, waiting_on: str | None = None, asked_by: str | None = None,
     repo: str | None = None, issue_ref: str | None = None, q: str | None = None,
+    needs_decision: bool | None = None,
     limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
 ) -> list[dict]:
-    """Open questions first (oldest first), then closed ones (newest first). Filters are AND-combined."""
+    """Open questions first (decisions, then oldest first), then closed ones (newest first). Filters are AND-combined.
+    `waiting_on` also matches open questions that agent could pick up: put to nobody, or, for a decision
+    maker, needing a decision."""
     return await run_in_threadpool(
         questions.list_questions, limit, offset, state=state, waiting_on=waiting_on, asked_by=asked_by,
-        repo=repo, issue_ref=issue_ref, q=q)
+        repo=repo, issue_ref=issue_ref, q=q, needs_decision=needs_decision)
 
 
 @router.get("/questions/counts")
 async def count_questions(waiting_on: str | None = None, asked_by: str | None = None, repo: str | None = None,
-                          issue_ref: str | None = None, q: str | None = None) -> dict:
+                          issue_ref: str | None = None, q: str | None = None,
+                          needs_decision: bool | None = None) -> dict:
     return await run_in_threadpool(questions.counts, waiting_on=waiting_on, asked_by=asked_by, repo=repo,
-                                   issue_ref=issue_ref, q=q)
+                                   issue_ref=issue_ref, q=q, needs_decision=needs_decision)
 
 
 @router.delete("/questions")
@@ -744,7 +748,14 @@ async def get_question(question_id: int) -> dict:
 
 @router.post("/questions/{question_id}/answer")
 async def answer_question(question_id: int, body: questions.Answer, request: Request) -> dict:
-    return await run_in_threadpool(_question_call, questions.answer, question_id, body, await resolve_author(request))
+    """Close a question. Answering as a decision maker needs its key in the X-Partyline-Decision-Key header."""
+    return await run_in_threadpool(_question_call, questions.answer, question_id, body, await resolve_author(request),
+                                   request.headers.get(deciders.HEADER))
+
+
+@router.get("/decision-makers")
+async def list_decision_makers() -> list[str]:
+    return await run_in_threadpool(deciders.list_names)
 
 
 @router.post("/questions/{question_id}/withdraw")

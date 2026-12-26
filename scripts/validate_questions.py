@@ -9,7 +9,7 @@ Positive: a question from the ordinary message route is tracked and warned about
 MCP and the asker is told in the same thread; one asked by MCP is withdrawn by CLI; the list, counts and
 dashboard are served.
 Negative: a second answer (409), an unknown id (404), an empty answer (422), withdrawal by someone else (403),
-an unregistered recipient (400), purging a real repo (409), and an unauthenticated call (deployed app only).
+an unregistered recipient (400), an incomplete question (422), purging a real repo (409), and an unauthenticated call (deployed app only).
 Prints PASS/FAIL per case and exits non-zero on any failure. Everything lives in repo `zz/questions-validate`,
 whose questions and messages are purged first and last. Its two `zz_` agents stay registered (no delete route).
 """
@@ -119,12 +119,13 @@ try:
     s2, got = call("GET", f"/api/questions/{posted['id']}")
     check("POS: a question from the ordinary message route is tracked as open", s2 == 200 and got["state"] == "open"
           and got["waiting_on"] == B, f"{s2} {got}")
-    check("POS: asking without a recommendation is warned about",
-          any("no recommendation" in w for w in posted["delivery_warnings"]), str(posted["delivery_warnings"]))
+    check("POS: a plain message without options or a recommendation is warned about",
+          any("no options" in w for w in posted["delivery_warnings"]), str(posted["delivery_warnings"]))
 
-    rc, asked, err = cli("ask", "validator: ship it?", "--recommend", "Yes", "--because", "Tests pass", "--to", B,
+    rc, asked, err = cli("ask", "validator: ship it?", "--option", "Yes, ship it", "--option", "No", "--detail", "A test",
+                         "--recommend", "1", "--because", "Tests pass", "--to", B,
                          "--repo", REPO, "--agent-id", A)
-    check("POS: CLI asks with a recommendation, without that warning", rc == 0 and asked["recommendation"] == "Yes"
+    check("POS: CLI asks with a recommendation, without that warning", rc == 0 and asked["recommendation"] == "Yes, ship it"
           and "is tracked but" not in err, f"{rc} {asked} {err}")
     rc, rows, err = cli("list", "--waiting-on", B, "--repo", REPO)
     check("POS: CLI lists both open questions, oldest first",
@@ -136,7 +137,7 @@ try:
     check("NEG: an empty answer is refused", s == 422, f"{s} {r}")
     check("NEG: and the question is still open", call("GET", f"/api/questions/{asked['id']}")[1]["state"] == "open")
 
-    done = mcp("answer_question", question_id=asked["id"], agent_id=B, answer="Yes, ship it")
+    done = mcp("answer_question", question_id=asked["id"], agent_id=B, choice=1)
     check("POS: MCP answers it", done.get("state") == "answered" and done["closed_by"] == B, str(done))
     s, thread = call("GET", f"/api/conversations/{asked['conversation_id']}")
     check("POS: the answer is addressed to the asker in the same thread", s == 200 and [
@@ -146,15 +147,21 @@ try:
     check("NEG: a second answer is refused", s == 409, f"{s} {r}")
     check("NEG: and the first answer stands", call("GET", f"/api/questions/{asked['id']}")[1]["answer"] == "Yes, ship it")
 
-    third = mcp("ask_question", agent_id=A, question="validator: still needed?", recipient=B, repo=REPO)
+    third = mcp("ask_question", agent_id=A, question="validator: still needed?", options=["Yes", "No"], recommendation="No",
+                justification="A test", detail="A test", recipient=B, repo=REPO)
     rc, gone, err = cli("withdraw", third["id"], "--reason", "no", "--agent-id", A)
     check("POS: asked by MCP, withdrawn by CLI", rc == 0 and gone["state"] == "withdrawn", f"{rc} {gone} {err}")
     s, n = call("GET", "/api/questions/counts?" + urllib.parse.urlencode({"repo": REPO}))
-    check("POS: counts add up", n == {"open": 1, "answered": 1, "withdrawn": 1}, f"{s} {n}")
+    check("POS: counts add up", s == 200 and [n[k] for k in ("open", "answered", "withdrawn", "needs_decision")] == [1, 1, 1, 0], f"{s} {n}")
 
     s, r = call("GET", "/api/questions/9000000000")
     check("NEG: an unknown question is 404", s == 404, f"{s} {r}")
-    s, r = call("POST", "/api/questions", {"agent_id": A, "question": "x", "recipient": "zz_never_registered", "repo": REPO})
+    full = {"agent_id": A, "question": "x", "options": ["a", "b"], "recommendation": "a", "justification": "j",
+            "detail": "d", "repo": REPO}
+    for gap in ({"options": ["a"]}, {"recommendation": "c"}, {"justification": ""}, {"detail": ""}):
+        s, r = call("POST", "/api/questions", {**full, **gap})
+        check(f"NEG: an incomplete question is refused {gap}", s == 422, f"{s} {r}")
+    s, r = call("POST", "/api/questions", {**full, "recipient": "zz_never_registered"})
     check("NEG: an unregistered recipient is refused", s == 400, f"{s} {r}")
     s, r = call("DELETE", "/api/questions?repo=covasant/Aura")
     check("NEG: a real repo cannot be purged", s == 409, f"{s} {r}")
