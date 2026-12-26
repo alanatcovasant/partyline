@@ -4,7 +4,7 @@ import {
   matching, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery,
   type Question, type QuestionCounts, type QuestionFilters, type QuestionView,
 } from "./questionList";
-import { explainPostFailure, useSender } from "./sender";
+import { explainPostFailure, samePerson, useSender } from "./sender";
 
 const PAGE = 20;
 const EMPTY_ASK = { question: "", detail: "", options: "", recommendation: "", justification: "", recipient: "", issue_ref: "" };
@@ -21,7 +21,7 @@ async function get<T>(url: string): Promise<T> {
 
 /** Questions on the line: what is still waiting for an answer, and what was decided. */
 export function Questions({ agents, newestMessageId }: { agents: string[]; newestMessageId: number }) {
-  const { from, setFrom, me, register } = useSender();
+  const { from, setFrom, me, names, setNames, register } = useSender();
   const [filters, setFilters] = useState<QuestionFilters>(NO_FILTERS);
   const [page, setPage] = useState(0);
   const [items, setItems] = useState<Question[]>([]);
@@ -32,12 +32,13 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
   const [loaded, setLoaded] = useState(false);
   const [loadError, setLoadError] = useState("");
   const [asking, setAsking] = useState(false);
+  const [linking, setLinking] = useState<string | null>(null);
   const [form, setForm] = useState(EMPTY_ASK);
   const [needsDecision, setNeedsDecision] = useState(false);
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<{ ok: boolean; text: string } | null>(null);
   const request = useRef(0);
-  const name = from.trim();
+  const name = me ? samePerson(from, me, names).trim() : from.trim(); // a linked name is the same person
   const isDecider = deciders.includes(name);
 
   useEffect(() => setDecisionKey(localStorage.getItem(keySlot(name)) ?? ""), [name]);
@@ -110,6 +111,32 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
     }
   }
 
+  /** Link or unlink another name of the signed-in person. */
+  async function changeName(method: "POST" | "DELETE", other: string) {
+    if (busy) return;
+    setBusy(true);
+    setNotice(null);
+    try {
+      const headers: Record<string, string> = { "Content-Type": "application/json" };
+      const key = localStorage.getItem(keySlot(me ?? "")) || localStorage.getItem(keySlot(other));
+      if (key) headers["X-Partyline-Decision-Key"] = key;
+      const url = "/api/people/me/names";
+      const r = await fetch(method === "DELETE" ? `${url}?name=${encodeURIComponent(other)}` : url,
+        { method, headers, body: method === "POST" ? JSON.stringify({ name: other }) : undefined });
+      if (!r.ok) throw new Error(await explainPostFailure(r));
+      const person = await r.json();
+      setNames(person.names);
+      setFrom(person.person);
+      setLinking(null);
+      setNotice({ ok: true, text: method === "POST" ? `${other} is now you.` : `${other} is no longer linked to you.` });
+    } catch (e) {
+      setNotice({ ok: false, text: e instanceof Error ? e.message : String(e) });
+    } finally {
+      setBusy(false);
+      void refresh();
+    }
+  }
+
   const options = parseOptions(form.options);
 
   async function ask(e: React.FormEvent) {
@@ -166,6 +193,30 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
           </label>
         )}
       </div>
+
+      {me && name === me && (
+        <div className="question-meta">
+          {names.length > 0 && <span>Also you:</span>}
+          {names.map((n) => (
+            <span key={n}>
+              {n}{" "}
+              <button type="button" className="btn-tiny" disabled={busy} aria-label={`Unlink ${n}`} title="Not me any more"
+                      onClick={() => void changeName("DELETE", n)}>✕</button>
+            </span>
+          ))}
+          {linking === null ? (
+            <button type="button" className="btn-tiny" onClick={() => setLinking("")}>Link another of my names</button>
+          ) : (
+            <form className="question-actions" style={{ margin: 0 }}
+                  onSubmit={(e) => { e.preventDefault(); void changeName("POST", linking.trim()); }}>
+              <input aria-label="Another of my names" value={linking} onChange={(e) => setLinking(e.target.value)}
+                     placeholder="e.g. human_alan" list="question-people" autoFocus />
+              <button type="submit" className="btn-tiny" disabled={busy || !linking.trim()}>Link</button>
+              <button type="button" className="btn-tiny" onClick={() => setLinking(null)}>Cancel</button>
+            </form>
+          )}
+        </div>
+      )}
 
       {asking && (
         <form className="question-form" onSubmit={ask}>
@@ -238,7 +289,7 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
         </div>
       )}
       {items.map((q) => (
-        <QuestionCard key={q.id} q={q} me={from} deciders={deciders} decisionKey={decisionKey} busy={busy} post={post} />
+        <QuestionCard key={q.id} q={q} me={name} deciders={deciders} decisionKey={decisionKey} saveKey={saveKey} busy={busy} post={post} />
       ))}
 
       {pages > 1 && (

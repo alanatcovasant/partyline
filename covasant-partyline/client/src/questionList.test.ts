@@ -1,7 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
-  age, answerBody, cannotAnswer, choices, issueUrl, matching, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery, waitingOn,
+  age, answerBody, cannotAnswer, choices, issueUrl, matching, needsKey, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery, waitingOn,
 } from "./questionList";
+import { samePerson } from "./sender";
 
 describe("questionQuery", () => {
   it("sends state and paging for the list, and neither for the counts", () => {
@@ -49,12 +50,14 @@ describe("answering", () => {
     expect(choices({ options: [], recommendation: null })).toEqual([]);
   });
   it("says why someone cannot answer", () => {
-    expect(cannotAnswer({ needs_decision: false }, "", [], "")).toMatch(/You are/);
-    expect(cannotAnswer({ needs_decision: false }, "ann", ["bob"], "")).toBe("");
-    expect(cannotAnswer({ needs_decision: true }, "ann", ["bob"], "k")).toMatch(/bob/);
-    expect(cannotAnswer({ needs_decision: true }, "ann", [], "")).toMatch(/Nobody/);
-    expect(cannotAnswer({ needs_decision: false }, "bob", ["bob"], " ")).toMatch(/decision key/);
-    expect(cannotAnswer({ needs_decision: true }, " bob ", ["bob"], "k")).toBe("");
+    expect(cannotAnswer({ needs_decision: false }, "", [])).toMatch(/You are/);
+    expect(cannotAnswer({ needs_decision: false }, "ann", ["bob"])).toBe("");
+    expect(cannotAnswer({ needs_decision: true }, "ann", ["bob"])).toMatch(/bob/);
+    expect(cannotAnswer({ needs_decision: true }, "ann", [])).toMatch(/Nobody/);
+    expect(cannotAnswer({ needs_decision: true }, " bob ", ["bob"])).toBe("");
+  });
+  it("asks only a decision maker for a key, and only while it is missing", () => {
+    expect([needsKey(" bob ", ["bob"], " "), needsKey("bob", ["bob"], "k"), needsKey("ann", ["bob"], "")]).toEqual([true, false, false]);
   });
 });
 
@@ -70,4 +73,9 @@ it("shows age coarsely", () => {
   const now = Date.parse("2026-01-03T00:00:00Z");
   expect([age("2026-01-02T23:59:40Z", now), age("2026-01-02T23:15:00Z", now), age("2026-01-02T00:00:00Z", now), age("2025-12-30T00:00:00Z", now), age(null)])
     .toEqual(["just now", "45m", "24h", "4d", ""]);
+});
+
+it("treats a person's other names as the person, and leaves any other name alone", () => {
+  const as = (current: string) => samePerson(current, "ann@x.com", ["human_ann", "Ann Lee"]);
+  expect([as(""), as("human_ann"), as(" ann lee "), as("Ann@X.com"), as("bob")]).toEqual(["ann@x.com", "ann@x.com", "ann@x.com", "ann@x.com", "bob"]);
 });

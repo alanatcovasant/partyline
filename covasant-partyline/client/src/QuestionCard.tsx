@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { age, answerBody, cannotAnswer, choices, issueUrl, waitingOn, type Question } from "./questionList";
+import { age, answerBody, cannotAnswer, choices, issueUrl, needsKey, waitingOn, type Question } from "./questionList";
 
 type Reply = { id: number; agent_id: string; summary?: string | null; payload?: string | null; created_at: string };
 export type PostQuestion = (path: string, body: object, done: string) => Promise<boolean>;
@@ -7,8 +7,8 @@ export type PostQuestion = (path: string, body: object, done: string) => Promise
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : "");
 
 /** One question. Open: everything needed to answer it, then the options as buttons. Closed: what was decided. */
-export function QuestionCard({ q, me, deciders, decisionKey, busy, post }: {
-  q: Question; me: string; deciders: string[]; decisionKey: string; busy: boolean; post: PostQuestion;
+export function QuestionCard({ q, me, deciders, decisionKey, saveKey, busy, post }: {
+  q: Question; me: string; deciders: string[]; decisionKey: string; saveKey: (key: string) => void; busy: boolean; post: PostQuestion;
 }) {
   const [chosen, setChosen] = useState<number | null>(null);
   const [note, setNote] = useState("");
@@ -31,7 +31,8 @@ export function QuestionCard({ q, me, deciders, decisionKey, busy, post }: {
 
   const open = q.state === "open";
   const offered = choices(q);
-  const blocked = open ? cannotAnswer(q, me, deciders, decisionKey) : "";
+  const blocked = open ? cannotAnswer(q, me, deciders) : "";
+  const keyMissing = open && !blocked && needsKey(me, deciders, decisionKey);
   const issue = issueUrl(q.issue_ref);
 
   async function send(e: React.FormEvent) {
@@ -86,8 +87,14 @@ export function QuestionCard({ q, me, deciders, decisionKey, busy, post }: {
               <textarea value={note} onChange={(e) => setNote(e.target.value)} rows={2} maxLength={20000}
                         aria-label={chosen === null ? "Your own answer" : "Note"}
                         placeholder={chosen !== null ? "Add a note (optional)" : offered.length ? "Or write your own answer" : "Your answer"} />
+              {keyMissing && (
+                <label className="question-key">
+                  <b>Paste your decision key to send this.</b> This browser remembers it.
+                  <input type="password" autoComplete="off" value="" onChange={(e) => saveKey(e.target.value)} />
+                </label>
+              )}
               <div className="question-actions">
-                <button type="submit" className="btn-primary" disabled={busy || (chosen === null && !note.trim())}>
+                <button type="submit" className="btn-primary" disabled={busy || keyMissing || (chosen === null && !note.trim())}>
                   {chosen === null ? "Send my own answer" : q.options.length ? `Answer with option ${chosen + 1}` : "Answer as recommended"}
                 </button>
               </div>

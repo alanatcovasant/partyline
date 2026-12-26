@@ -18,7 +18,7 @@ from typing import Annotated, Literal
 
 from pydantic import BaseModel, Field, StringConstraints, model_validator
 
-from . import deciders
+from . import deciders, people
 
 OPEN, ANSWERED, WITHDRAWN = "open", "answered", "withdrawn"
 State = Literal["open", "answered", "withdrawn"]
@@ -137,6 +137,7 @@ def mention_decision_makers(conn, asker: str, recipient: str | None, mentions: l
     asker already named one."""
     if not _needs_decision(metadata):
         return mentions
+    asker = people.person_of(conn, asker)
     makers = [name for name in deciders.names(conn) if name != asker]
     return mentions if {recipient, *mentions} & set(makers) else [*mentions, *makers]
 
@@ -150,15 +151,16 @@ def track(conn, msg: dict) -> list[str]:
     advice = _advice(options, recommendation, justification, needs_decision)
     if advice and payload and payload.endswith(advice):  # composed by `ask`; it has its own columns here
         payload = _text(payload[: -len(advice)])
+    asker = people.person_of(conn, msg["agent_id"])
     conn.execute(
         """INSERT INTO questions (id, asker, author, waiting_on, mentions, repo, branch, issue_ref, question,
                   detail, recommendation, justification, conversation_id, created_at, needs_decision, options)
            VALUES (%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s,%s)""",
-        (msg["id"], msg["agent_id"], msg["author"], msg["recipient"], msg["mentions"], msg["repo"], msg["branch"],
+        (msg["id"], asker, msg["author"], msg["recipient"], msg["mentions"], msg["repo"], msg["branch"],
          msg["issue_ref"], (summary or payload or "(no text)"), payload if summary else None,
          recommendation, justification, msg["conversation_id"], msg["created_at"], needs_decision, options))
     warnings = []
-    if needs_decision and not set(deciders.names(conn)) - {msg["agent_id"]}:
+    if needs_decision and not set(deciders.names(conn)) - {asker}:
         warnings.append(f"question {msg['id']} needs a decision, but nobody else is a decision maker yet")
     missing = [name for name, value in (("options", options), ("recommendation", recommendation),
                                          ("justification", justification))
@@ -224,17 +226,18 @@ def answer(question_id: int, body: Answer, author: str | None = None, decision_k
 
     with db.get_pool().connection() as conn:
         q = _lock_open(conn, question_id)
-        deciders.check_answer(conn, q, body.agent_id, decision_key)
+        who = people.person_of(conn, body.agent_id)
+        deciders.check_answer(conn, q, who, decision_key)
         text = body.answer
         if body.choice is not None:
             if body.choice > len(q["options"]):
                 raise ValueError(f"question {question_id} has {len(q['options'])} options, so there is no {body.choice}")
             text = "\n\n".join(x for x in (q["options"][body.choice - 1], body.answer) if x)
-        msg = _reply(conn, q, body.agent_id, q["asker"], f"Answer to question {question_id}: {q['question']}"[:500],
+        msg = _reply(conn, q, who, q["asker"], f"Answer to question {question_id}: {q['question']}"[:500],
                      text, author, ANSWERED)
         conn.execute(
             "UPDATE questions SET state=%s, answer=%s, closed_by=%s, closed_at=now(), answer_message_id=%s WHERE id=%s",
-            (ANSWERED, text, body.agent_id, msg["id"], question_id))
+            (ANSWERED, text, who, msg["id"], question_id))
         row = _get(conn, question_id)
         conn.commit()
     return {**row, "warnings": msg["delivery_warnings"]}
@@ -247,15 +250,16 @@ def withdraw(question_id: int, body: Withdraw, author: str | None = None) -> dic
     reason = _text(body.reason)
     with db.get_pool().connection() as conn:
         q = _lock_open(conn, question_id)
-        if body.agent_id != q["asker"]:
+        who = people.person_of(conn, body.agent_id)
+        if who != q["asker"]:
             raise PermissionError(f"only the asker ({q['asker']}) can withdraw question {question_id}")
         warnings: list[str] = []
         if q["waiting_on"] and q["waiting_on"] != q["asker"]:
-            warnings = _reply(conn, q, body.agent_id, q["waiting_on"],
+            warnings = _reply(conn, q, who, q["waiting_on"],
                               f"Withdrawn, no answer needed: question {question_id}: {q['question']}"[:500],
                               reason, author, WITHDRAWN)["delivery_warnings"]
         conn.execute("UPDATE questions SET state=%s, closed_by=%s, closed_at=now(), withdraw_reason=%s WHERE id=%s",
-                     (WITHDRAWN, body.agent_id, reason, question_id))
+                     (WITHDRAWN, who, reason, question_id))
         row = _get(conn, question_id)
         conn.commit()
     return {**row, "warnings": warnings}
@@ -266,6 +270,11 @@ def show(question_id: int) -> dict:
 
     with db.get_pool().connection() as conn:
         return _get(conn, question_id)
+
+
+def _as_people(conn, filters: dict) -> dict:
+    """The filters with a linked name replaced by the person, as questions are stored."""
+    return {k: people.person_of(conn, v) if v and k in ("waiting_on", "asked_by") else v for k, v in filters.items()}
 
 
 def _where(state=None, waiting_on=None, asked_by=None, repo=None, issue_ref=None, q=None,
@@ -300,12 +309,12 @@ def list_questions(limit: int = 100, offset: int = 0, **filters) -> list[dict]:
     With `waiting_on`, open questions put to nobody come after the ones put to that agent."""
     from . import db
 
-    where, args = _where(**filters)
     anyone_last = f" (q.state = 'open' AND NOT q.needs_decision AND {_UNADDRESSED})," if filters.get("waiting_on") else ""
     order = (f" ORDER BY (q.state = 'open') DESC, (q.state = 'open' AND q.needs_decision) DESC,{anyone_last}"
              " CASE WHEN q.state = 'open' THEN q.id END ASC,"
              " q.closed_at DESC, q.id DESC LIMIT %s OFFSET %s")
     with db.get_pool().connection() as conn:
+        where, args = _where(**_as_people(conn, filters))
         return conn.execute(_SELECT + where + order, [*args, max(1, min(limit, 500)), max(0, offset)]).fetchall()
 
 
@@ -313,8 +322,8 @@ def counts(**filters) -> dict:
     """How many per state; of the open ones, how many need a decision and since when the oldest has waited."""
     from . import db
 
-    where, args = _where(**filters)
     with db.get_pool().connection() as conn:
+        where, args = _where(**_as_people(conn, filters))
         rows = conn.execute(
             "SELECT q.state, count(*) AS n, count(*) FILTER (WHERE q.needs_decision) AS decisions, "
             f"min(q.created_at) AS oldest FROM questions q{where} GROUP BY q.state", args).fetchall()
