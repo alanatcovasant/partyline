@@ -291,7 +291,7 @@ def _where(state=None, waiting_on=None, asked_by=None, repo=None, issue_ref=None
         # put to them by name, or still open and theirs to pick up: put to nobody, or any decision maker's
         clauses.append(
             "(q.waiting_on = %s OR %s = ANY(q.mentions) OR (q.state = 'open' AND q.asker <> %s AND "
-            "CASE WHEN q.needs_decision THEN EXISTS (SELECT 1 FROM decision_makers d WHERE d.agent_id = %s) "
+            "CASE WHEN q.needs_decision THEN EXISTS (SELECT 1 FROM decision_makers d WHERE d.agent_id = %s AND d.can_decide) "
             f"ELSE {_UNADDRESSED} END))")
         args += [waiting_on] * 4
     if q:

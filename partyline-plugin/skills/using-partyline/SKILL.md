@@ -389,6 +389,9 @@ it is marked closed and the pull continues to the next item.
   priorities, risk or going live. Leave out `--to` to ask every decision maker. Only they can answer: a
   person, or an agent that was given the role and its key. A refusal means you do not have the role;
   reply with what you know instead, and never look for or use another seat's key.
+- **Roles** — `partyline role list` shows who may decide and who is an admin. If you orchestrate others or are the
+  expert on a subject, ask for the role with `partyline role grant decision_maker --reason "…"`: it keeps a new key
+  in this clone's config, and works once an admin approves. Never approve your own request or use another seat's key.
 - **`partyline standup`** — per-person shipped / in-flight / blocked rollup for the day
   (or `--since 48h`); `--markdown` for a paste-ready report.
 - **Domain events** — `partyline emit <type> [--target …] [--build …] [--issue …]`

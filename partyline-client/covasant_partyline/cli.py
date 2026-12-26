@@ -998,6 +998,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_question_parser(sub)
     from .person import add_parser as add_person_parser
     add_person_parser(sub)
+    from .role import add_parser as add_role_parser
+    add_role_parser(sub)
     from .workq import add_parser as add_workq_parser
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser

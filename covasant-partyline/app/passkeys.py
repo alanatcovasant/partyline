@@ -4,7 +4,7 @@ The sign-in email says whose login is used; agents that share the login carry it
 the person's own device, so it shows the person is there. One confirmation gives that browser a session, which is
 accepted wherever the seat's decision key is (`deciders.check_key`) and ends after SESSION_HOURS.
 
-The FIRST passkey of a decision maker needs only the sign-in; every later one needs a session or the key. Asking
+The FIRST passkey of someone with a role needs only the sign-in; every later one needs a session or the key. Asking
 for the key the first time would protect nothing: whoever misuses the login can already grant the role. Standard
 WebAuthn, so it works on any host, but a passkey belongs to one web address (`site`).
 """
@@ -69,8 +69,8 @@ def _decider(conn, person: str | None) -> str:
 
     if not person:
         raise PermissionError("this request has no verified sign-in, so there is no person to confirm")
-    if person not in deciders.names(conn):
-        raise PermissionError(f"{person} is not a decision maker, so there is nothing to confirm")
+    if person not in deciders.holders(conn):
+        raise PermissionError(f"{person} has no role, so there is nothing to confirm")
     return person
 
 

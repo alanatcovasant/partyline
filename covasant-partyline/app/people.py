@@ -47,9 +47,10 @@ def me(person: str | None) -> dict:
     from . import db, deciders, passkeys
 
     if not person:
-        return {"person": None, "names": [], "decision_maker": False, "passkeys": []}
+        return {"person": None, "names": [], "decision_maker": False, "admin": False, "passkeys": []}
     with db.get_pool().connection() as conn:
         return {"person": person, "names": names_of(conn, person)[1:], "decision_maker": person in deciders.names(conn),
+                "admin": person in deciders.admins(conn),
                 "passkeys": passkeys.listed(conn, person)}
 
 
@@ -77,13 +78,15 @@ def link(person: str | None, name: str, key: str | None = None) -> dict:
             raise ValueError(f"{name} is already linked to someone else")
         if len(names_of(conn, name)) > 1 and person_of(conn, name) == name:
             raise ValueError(f"{name} has names linked to it, so it cannot become another name itself")
-        makers = deciders.names(conn)
+        makers = deciders.holders(conn)
         holder = next((x for x in (person, name) if x in makers), None)
         if holder:
             deciders.check_key(conn, holder, key)
         conn.execute("""INSERT INTO agents (agent_id, owner, repo, display_name) VALUES (%s, %s, %s, %s)
                         ON CONFLICT (agent_id) DO NOTHING""", (person, person, HUMAN_REPO, f"{person} (human, via dashboard)"))
-        if holder == person:
+        if holder == person and name in makers:
+            conn.execute("""UPDATE decision_makers p SET can_decide = p.can_decide OR n.can_decide, is_admin = p.is_admin OR n.is_admin
+                              FROM decision_makers n WHERE p.agent_id = %s AND n.agent_id = %s""", (person, name))
             conn.execute("DELETE FROM decision_makers WHERE agent_id = %s", (name,))  # not revoke(): that resolves to the person
         elif holder == name:
             conn.execute("UPDATE decision_makers SET agent_id = %s WHERE agent_id = %s", (person, name))
@@ -102,7 +105,7 @@ def unlink(person: str | None, name: str, key: str | None = None) -> dict:
 
     person = _signed_in(person)
     with db.get_pool().connection() as conn:
-        if person in deciders.names(conn):
+        if person in deciders.holders(conn):
             deciders.check_key(conn, person, key)
         if not conn.execute("DELETE FROM person_names WHERE name = %s AND person = %s", (name.strip(), person)).rowcount:
             raise LookupError(f"{name} is not one of your names")

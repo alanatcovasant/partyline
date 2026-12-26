@@ -264,6 +264,14 @@ _CHECK_SEND_TOOL = mcp_types.Tool(
 )
 
 
+def _role_proof() -> dict[str, str]:
+    """This seat's decision key, if it has one, so it can use its role through MCP without the key being an argument."""
+    from .question import _decision_headers
+
+    agent = outbox_mod.resolve_agent_id(None)
+    return (_decision_headers(agent) if agent else None) or {}
+
+
 def _auth_headers(cfg: Config) -> dict[str, str]:
     """Resolve Databricks OAuth auth headers (Authorization: Bearer ...).
 
@@ -426,7 +434,7 @@ class _Remote:
         t0 = time.monotonic()
         await self.close()
         stack = AsyncExitStack()
-        headers = _auth_headers(self._cfg)  # fresh token every (re)connect
+        headers = {**_auth_headers(self._cfg), **_role_proof()}  # fresh token every (re)connect
         log.debug("[%s] auth headers resolved (auth_type=%s)", tag, getattr(self._cfg, "auth_type", "unknown"))
         try:
             read, write, _ = await stack.enter_async_context(streamablehttp_client(self._url, headers=headers))

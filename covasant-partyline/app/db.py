@@ -400,13 +400,31 @@ CREATE TABLE IF NOT EXISTS questions (
 CREATE INDEX IF NOT EXISTS idx_questions_state ON questions (state, id);
 CREATE INDEX IF NOT EXISTS idx_questions_waiting_on ON questions (waiting_on, state);
 
--- Seats that may answer a question marked needs_decision (#140). Written only by the database owner through
--- scripts/decision_makers.py. key_hash is a SHA-256 of the key, never the key. See app/deciders.py.
+-- Seats with a role, and the proof they give (#140, #142): can_decide may answer a question marked needs_decision,
+-- is_admin may manage roles. key_hash is a SHA-256 of the key, never the key, and empty for a seat without one.
+-- See app/deciders.py and app/roles.py.
 CREATE TABLE IF NOT EXISTS decision_makers (
     agent_id   TEXT        PRIMARY KEY,
     key_hash   TEXT        NOT NULL,
     granted_by TEXT        NOT NULL,
-    granted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    can_decide BOOLEAN     NOT NULL DEFAULT true,
+    is_admin   BOOLEAN     NOT NULL DEFAULT false
+);
+
+-- Requests for a role change, and the log of every change (#142). See app/roles.py.
+CREATE TABLE IF NOT EXISTS role_changes (
+    id           BIGSERIAL   PRIMARY KEY,
+    action       TEXT        NOT NULL,
+    role         TEXT,
+    seat         TEXT        NOT NULL,
+    key_hash     TEXT,
+    reason       TEXT,
+    requested_by TEXT        NOT NULL,
+    requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    state        TEXT        NOT NULL CHECK (state IN ('open', 'approved', 'denied', 'replaced')),
+    decided_by   TEXT,
+    decided_at   TIMESTAMPTZ
 );
 
 -- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
@@ -584,6 +602,9 @@ _REPLICA_IDENTITY = [
 # backfill, CREATE INDEX IF NOT EXISTS). Fresh DBs get conversation_id from the CREATE
 # above; these bring already-provisioned DBs up to date. See docs/adr/2026-07-11-*.
 _MIGRATIONS = [
+    # Admins next to decision makers (#142).
+    "ALTER TABLE decision_makers ADD COLUMN IF NOT EXISTS can_decide BOOLEAN NOT NULL DEFAULT true",
+    "ALTER TABLE decision_makers ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false",
     # Questions only a decision maker can answer (#140).
     "ALTER TABLE questions ADD COLUMN IF NOT EXISTS needs_decision BOOLEAN NOT NULL DEFAULT false",
     "ALTER TABLE questions ADD COLUMN IF NOT EXISTS options TEXT[] NOT NULL DEFAULT '{}'",

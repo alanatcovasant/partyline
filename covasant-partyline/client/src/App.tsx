@@ -9,6 +9,7 @@ import {
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
 import { Questions } from "./Questions";
+import { Roles } from "./Roles";
 import { age, NO_QUESTIONS, type QuestionCounts } from "./questionList";
 import { explainPostFailure, useSender } from "./sender";
 import { SprintLedger } from "./SprintLedger";
@@ -16,7 +17,7 @@ import { SprintAdmin } from "./SprintAdmin";
 import { StandupView } from "./StandupView";
 import { DocsView } from "./DocsView";
 
-type DashboardTab = "stream" | "questions" | "sprint" | "admin" | "tasks" | "vq" | "fleet" | "diag" | "standup";
+type DashboardTab = "stream" | "questions" | "sprint" | "admin" | "tasks" | "vq" | "fleet" | "diag" | "standup" | "roles";
 
 type Message = {
   id: number;
@@ -1112,12 +1113,12 @@ export function App() {
   const [subTab, setSubTab] = useState<DashboardTab>(() => {
     const p = new URLSearchParams(window.location.search);
     const t = p.get("tab") as DashboardTab;
-    if (t && ["stream", "questions", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup"].includes(t)) return t;
+    if (t && ["stream", "questions", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup", "roles"].includes(t)) return t;
     if (p.has("task") || p.has("folder")) return "tasks";
     if (p.has("sprint")) return "sprint";
     try {
       const saved = localStorage.getItem("partyline.dashboardTab") as DashboardTab;
-      if (saved && ["stream", "questions", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup"].includes(saved)) return saved;
+      if (saved && ["stream", "questions", "sprint", "admin", "tasks", "vq", "fleet", "diag", "standup", "roles"].includes(saved)) return saved;
     } catch {}
     return "stream";
   });
@@ -1678,6 +1679,9 @@ export function App() {
             >
               🗓️ Standup
             </button>
+            <button type="button" className={subTab === "roles" ? "active" : ""} onClick={() => handleSelectSubTab("roles")}>
+              🔑 Roles
+            </button>
           </nav>
         </div>
 
@@ -1701,6 +1705,8 @@ export function App() {
         {subTab === "admin" && (
           <SprintAdmin initialSprint={adminSprint} />
         )}
+
+        {subTab === "roles" && <Roles agents={agents.map((a) => a.agent_id)} newestMessageId={newestMessageId} />}
 
         {subTab === "standup" && (
           <StandupView />

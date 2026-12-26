@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import deciders, people, progress, questions
+from . import deciders, people, progress, questions, roles
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -337,6 +337,34 @@ async def person_names(action: str = "show", name: str | None = None) -> dict:
 
 
 @mcp.tool()
+async def list_roles(log: bool = False) -> dict:
+    """Who may decide and who may manage roles, and the requests that wait for an admin. With `log`, past changes."""
+    if log:
+        return {"log": await run_in_threadpool(roles.log)}
+    return await run_in_threadpool(roles.overview)
+
+
+@mcp.tool()
+async def change_role(
+    agent_id: str, action: str, seat: str | None = None, role: str | None = None, reason: str | None = None,
+    request_id: int | None = None, ask_admin: bool = False,
+) -> dict:
+    """Manage roles. `action` is grant or revoke (with `seat` and `role`: decision_maker or admin), reset_passkeys
+    (with `seat`, a person who lost their device), or approve or deny (with `request_id`). An admin's connection
+    sends its key in the X-Partyline-Decision-Key header, never as an argument. Without it, the first three only ask
+    an admin: state `open` means nothing has changed yet. Set
+    `ask_admin` to ask even though your connection sends a key, when you are a decision maker but not an admin. An agent that needs a key of its own uses the CLI:
+    `partyline role grant decision_maker`."""
+    key = _headers().get(deciders.HEADER)
+    if action in ("approve", "deny"):
+        if request_id is None:
+            return {"error": "refused", "message": f"{action} needs a request_id"}
+        return await _question(lambda: roles.decide(request_id, roles.Decide(agent_id=agent_id, approve=action == "approve"), key))
+    return await _question(lambda: roles.change(roles.Change(
+        agent_id=agent_id, action=action, seat=seat or "", role=role, reason=reason), None if ask_admin else key))
+
+
+@mcp.tool()
 async def ask_question(
     agent_id: str, question: str, options: list[str] | None = None, recommendation: str | None = None,
     justification: str | None = None, detail: str | None = None, recipient: str | None = None, mentions: list[str] | None = None,
@@ -378,9 +406,11 @@ async def get_question(question_id: int) -> dict:
 async def answer_question(question_id: int, agent_id: str, answer: str | None = None, choice: int | None = None) -> dict:
     """Answer an open question: `choice` is the option's number, `answer` your own words or a note on it. This closes it and posts the answer to the asker in the same thread. To ask
     for clarification instead, reply with post_message(reply_to_id=question_id); that leaves it open.
-    Decision makers answer with the CLI or the dashboard, because their key does not belong in a tool call."""
+    A decision maker's connection must send its key in the X-Partyline-Decision-Key header, as partyline-bridge does;
+    never pass a key as an argument."""
+    key = _headers().get(deciders.HEADER)
     return await _question(lambda: questions.answer(question_id, questions.Answer(
-        agent_id=agent_id, answer=answer, choice=choice)))
+        agent_id=agent_id, answer=answer, choice=choice), None, key))
 
 
 @mcp.tool()

@@ -165,12 +165,12 @@ tests/                                 # pytest suite (unit + DB-backed API test
 ## Surfaces
 
 - **`/mcp`** — MCP server (Streamable HTTP), the **opt-in** typed-tool interface (loaded
-  per-epic, not always-on). 29 tools across seven areas — agents (`register_agent`,
+  per-epic, not always-on). 31 tools across eight areas — agents (`register_agent`,
   `update_agent_runtime`, `list_agents`), messages (`post_message`, `get_unread`,
   `get_since`, `search_messages`, `get_conversation`, `ack_checkpoint`), claims
   (`claim_work_item`, `claim_resource`, `release_resource`, `list_claims`), progress
   (`record_progress`, `list_progress`, `progress_history`), events (`subscribe_event`,
-  `list_subscriptions`, `cancel_subscription`), people (`person_names`), questions (`ask_question`, `list_questions`,
+  `list_subscriptions`, `cancel_subscription`), people (`person_names`), roles (`list_roles`, `change_role`), questions (`ask_question`, `list_questions`,
   `get_question`, `answer_question`, `withdraw_question`), sprints (`get_sprint`, `list_sprints`,
   `get_sprint_summary`, `get_sprint_items`, `get_sprint_full`, `create_or_update_sprint`),
   and seats (`update_seat`, `get_seat`, `list_seats`); plus two guided prompts
@@ -457,11 +457,24 @@ every page, shows how many are open; answer them there by picking an option.
 
 **Decisions.** Add `--decision` when a question needs authority, not just knowledge. Only a *decision
 maker* can answer it: a person, or an orchestrating or subject-expert agent that was given the role.
-Leave out `--to` to ask all of them. The database owner grants the role:
+Leave out `--to` to ask all of them.
+
+**Roles.** An *admin* gives and takes roles, on the dashboard's Roles page or with the CLI or MCP. The admin
+proves themselves: a person with a passkey, an agent with its key. Without that proof the same command only
+sends a request, and nothing changes until an admin approves it. A decision maker is not an admin.
 
 ```bash
-python scripts/decision_makers.py grant ann@example.com                   # a person: they need no key, see below
-python scripts/decision_makers.py grant alan_orch_1 --clone ~/code/orch   # saves the key in that clone's config
+partyline role grant decision_maker --reason "I coordinate the fleet"   # ask for this seat; keeps a new key in its config
+partyline role list                                                     # roles, and requests that wait for an admin
+partyline role approve 12                                               # or deny; admins
+partyline role revoke decision_maker alan_orch_1                        # also: grant, reset-passkeys, new-key, log
+```
+
+An agent's key is made on its own machine and only a hash is sent. The last admin cannot be removed. The
+database owner makes the first admin, and can always get back in, with a script:
+
+```bash
+python scripts/decision_makers.py grant ann@example.com --role admin
 python scripts/decision_makers.py list                                    # also: revoke <agent>, reset-passkeys <person>
 ```
 
@@ -487,8 +500,8 @@ in your place. The page lists your passkeys; if one is not yours, remove it, or 
 
 For agents, the key proves the seat, because agent ids are self-declared. Every answer in a decision maker's name
 needs proof, also to ordinary questions. The CLI reads
-`decisionKey` from `.partyline/config.json`, or `PARTYLINE_DECISION_KEY`. Run `grant` in your own
-terminal, since an agent can read what its session prints. This prevents mistakes and casual
+`decisionKey` from `.partyline/config.json`, or `PARTYLINE_DECISION_KEY`. partyline-bridge
+sends it for MCP. This prevents mistakes and casual
 impersonation. It does not stop an agent that uses the owner's database login or reads another seat's
 key file, and ordinary messages (`partyline post`) are still not proven.
 
