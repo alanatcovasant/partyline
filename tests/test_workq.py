@@ -436,3 +436,26 @@ async def test_sprint_pull_drains_the_backlog_layer_before_high_priority(line):
     with db.get_pool().connection() as conn:
         conn.execute("DELETE FROM sprints WHERE sprint_number = ANY(%s)", ([other, done],))
         conn.commit()
+
+
+@pytest.mark.anyio
+@pytest.mark.parametrize("labels,order,priority,points", [
+    ({1: [], 2: ["P2", "sp-3"], 3: ["P2"]}, ["2", "3", "1"], 2, 3),  # untriaged and no-points rows sort last
+    ({1: ["sp-1"], 2: ["P3", "sp-3"]}, ["2", "1"], 3, 4),            # no band
+    ({1: [], 2: []}, ["1", "2"], None, 0),                             # nothing triaged at all
+])
+async def test_resume_survives_directly_claimed_untriaged_issues(line, labels, order, priority, points):
+    """A direct claim is not triage-gated, so a seat can hold issues with no band or points (was HTTP 500)."""
+    c, a, b = line.client, line.ag["a"], line.ag["b"]
+    await line.sync([line.iss(n, ls) for n, ls in labels.items()])
+    for n in labels:
+        r = await c.post("/api/claims/work-item", json={"agent_id": a, "repo": line.repo,
+                                                        "work_item": f"issue:{line.repo}#{n}", "paths": []})
+        assert r.status_code == 200, r.text
+    r = await c.post("/api/queue/next", json={"agent_id": a, "queue": line.repo})
+    assert r.status_code == 200, r.text
+    got = r.json()
+    assert got["resumed"] is True and [m["source_ref"].split("#")[1] for m in got["members"]] == order
+    assert (got["cluster_priority"], got["cluster_points"]) == (priority, points)
+    # NEGATIVE: held work is still never handed to another seat
+    assert (await c.post("/api/queue/next", json={"agent_id": b, "queue": line.repo})).status_code == 404
