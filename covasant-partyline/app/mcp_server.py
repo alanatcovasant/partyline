@@ -56,7 +56,7 @@ the holder is named: ask them (ask_question) instead of editing.
 Post as you work with post_message — status
 when starting, done on completion, blocked (with detail) when stuck, question to ask
 (types: status, question, claim, release, blocked, done, ack, escalation, summary). Questions
-stay open until answer_question: ask_question with your recommendation and justification, and
+stay open until answer_question: ask_question with options, context and a justified recommendation, and
 check list_questions(state='open', waiting_on=<you>). Prefer
 a one-line `summary` (the "what") plus fuller `payload` (the "why/how"): readers get
 summaries by default, which keeps the line cheap.
@@ -309,25 +309,28 @@ async def _question(fn, *args, **kwargs):
     except LookupError as exc:
         return {"error": "not_found", "message": str(exc)}
     except PermissionError as exc:
-        return {"error": "not_the_asker", "message": str(exc)}
+        return {"error": "not_allowed", "message": str(exc)}
     except ValueError as exc:  # already closed, or invalid input (pydantic's ValidationError is a ValueError)
         return {"error": "refused", "message": str(exc)}
 
 
 @mcp.tool()
 async def ask_question(
-    agent_id: str, question: str, recommendation: str | None = None, justification: str | None = None,
-    detail: str | None = None, recipient: str | None = None, mentions: list[str] | None = None,
+    agent_id: str, question: str, options: list[str] | None = None, recommendation: str | None = None,
+    justification: str | None = None, detail: str | None = None, recipient: str | None = None, mentions: list[str] | None = None,
     repo: str | None = None, branch: str | None = None, issue_ref: str | None = None,
-    allow_unregistered_recipient: bool = False,
+    needs_decision: bool = False, allow_unregistered_recipient: bool = False,
 ) -> dict:
-    """Ask a question that stays open until someone answers it. `question` is one line; put context in
-    `detail`. Give the answer you would choose in `recommendation` and why in `justification`: leaving them
-    out is allowed but returns a warning. `recipient` is who should answer; omit it to ask the line."""
+    """Ask a question that stays open until someone answers it. It is multiple choice and refused if
+    incomplete: `question` is one line, `options` are 2 to 6 different answers, `detail` is the context someone
+    without your history needs to choose, `recommendation` is the option you would choose, and `justification`
+    is why. `recipient` is who should answer; omit it to ask the line. Set
+    `needs_decision` when it needs authority, not just knowledge: only a decision maker can answer it."""
     return await _question(lambda: questions.ask(questions.Ask(
-        agent_id=agent_id, question=question, detail=detail, recommendation=recommendation,
+        agent_id=agent_id, question=question, options=options or [], detail=detail, recommendation=recommendation,
         justification=justification, recipient=recipient, mentions=mentions or [], repo=repo, branch=branch,
-        issue_ref=issue_ref, allow_unregistered_recipient=allow_unregistered_recipient)))
+        issue_ref=issue_ref, needs_decision=needs_decision,
+        allow_unregistered_recipient=allow_unregistered_recipient)))
 
 
 @mcp.tool()
@@ -336,7 +339,8 @@ async def list_questions(
     repo: str | None = None, issue_ref: str | None = None, query: str | None = None, limit: int = 50,
 ) -> list[dict]:
     """List tracked questions, open ones first. state is open, answered or withdrawn; waiting_on matches the
-    agent asked or mentioned. Questions waiting for you: state='open', waiting_on=<your id>."""
+    agent asked or mentioned, then open questions put to nobody. Questions waiting for you: state='open',
+    waiting_on=<your id>."""
     return await run_in_threadpool(
         questions.list_questions, limit, state=state, waiting_on=waiting_on, asked_by=asked_by, repo=repo,
         issue_ref=issue_ref, q=query)
@@ -349,10 +353,12 @@ async def get_question(question_id: int) -> dict:
 
 
 @mcp.tool()
-async def answer_question(question_id: int, agent_id: str, answer: str) -> dict:
-    """Answer an open question. This closes it and posts the answer to the asker in the same thread. To ask
-    for clarification instead, reply with post_message(reply_to_id=question_id); that leaves it open."""
-    return await _question(lambda: questions.answer(question_id, questions.Answer(agent_id=agent_id, answer=answer)))
+async def answer_question(question_id: int, agent_id: str, answer: str | None = None, choice: int | None = None) -> dict:
+    """Answer an open question: `choice` is the option's number, `answer` your own words or a note on it. This closes it and posts the answer to the asker in the same thread. To ask
+    for clarification instead, reply with post_message(reply_to_id=question_id); that leaves it open.
+    Decision makers answer with the CLI or the dashboard, because their key does not belong in a tool call."""
+    return await _question(lambda: questions.answer(question_id, questions.Answer(
+        agent_id=agent_id, answer=answer, choice=choice)))
 
 
 @mcp.tool()

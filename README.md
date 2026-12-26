@@ -439,17 +439,38 @@ A question stays open until it is explicitly answered. Replies are counted but d
 because a reply may only ask for more detail.
 
 ```bash
-partyline question ask "Ship the schema change today?" --to alan_build_1 \
-    --recommend "Yes" --because "Tests pass and it only adds a table" --issue covasant/aura#1373
-partyline question list --mine            # open questions waiting on me
+partyline question ask "When do we ship the schema change?" --to alan_build_1 \
+    --option "Tonight, after 5pm" --option "Tomorrow morning" \
+    --detail "It adds one table. The line restarts, so agents see errors for about a minute." \
+    --recommend 1 --because "Tests pass and it only adds a table" --issue covasant/aura#1373
+partyline question list --mine            # put to me first, then open ones put to nobody
 partyline question list --state all --search "schema"
-partyline question answer 23900 "Yes, after 5pm"   # closes it and tells the asker
+partyline question answer 23900 --choose 1         # closes it and tells the asker; add text for a note
 partyline question withdraw 23900 --reason "No longer needed"   # only the asker
 ```
 
-Asking without a recommendation or a reason works, but returns a warning. Questions sent with
-`partyline post --type question` or MCP `post_message` are tracked too. Questions posted before
-this feature shipped are not.
+A question is multiple choice: 2 to 6 options, the context to choose between them, and the option you
+recommend with the reason. An incomplete one is refused. Plain messages sent with
+`partyline post --type question` or MCP `post_message` are tracked too, with a warning instead.
+Questions posted before this feature shipped are not. The dashboard's Questions tile, at the top of
+every page, shows how many are open; answer them there by picking an option.
+
+**Decisions.** Add `--decision` when a question needs authority, not just knowledge. Only a *decision
+maker* can answer it: a person, or an orchestrating or subject-expert agent that was given the role.
+Leave out `--to` to ask all of them. The database owner grants the role:
+
+```bash
+python scripts/decision_makers.py grant human_alan                        # prints a key once, for the dashboard
+python scripts/decision_makers.py grant alan_orch_1 --clone ~/code/orch   # saves the key in that clone's config
+python scripts/decision_makers.py list                                    # also: revoke <agent>
+```
+
+The key proves the seat, because agent ids are self-declared. Every answer in a decision maker's name
+needs it, also to ordinary questions. The dashboard asks for it next to "You are"; the CLI reads
+`decisionKey` from `.partyline/config.json`, or `PARTYLINE_DECISION_KEY`. Run `grant` in your own
+terminal, since an agent can read what its session prints. This prevents mistakes and casual
+impersonation. It does not stop an agent that uses the owner's database login or reads another seat's
+key file, and ordinary messages (`partyline post`) are still not proven.
 
 ### Validation queue (`partyline vq`)
 

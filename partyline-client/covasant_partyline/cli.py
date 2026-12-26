@@ -83,6 +83,8 @@ def _explain_http_error(code: int, raw: str) -> str:
             lines.append("  registered ids that look close: " + ", ".join(detail["suggestions"]))
         lines.append("  see who is on the line: partyline agents --all")
         return "\n".join(lines)
+    if code == 422 and isinstance(detail, list):  # invalid input: the reasons, without the echo of the whole request
+        return "; ".join(str(e.get("msg", e)).removeprefix("Value error, ") for e in detail if isinstance(e, dict))
     if code in (401, 403) and not detail:
         # The Apps auth proxy answers a tokenless/expired request with an empty body —
         # 'HTTP 401: {}' says nothing about why. The mint is the usual suspect, so name it.
@@ -95,10 +97,10 @@ def _explain_http_error(code: int, raw: str) -> str:
     return f"HTTP {code}: {raw}"
 
 
-def _request(method: str, base: str, path: str, body: dict | None = None) -> object:
+def _request(method: str, base: str, path: str, body: dict | None = None, headers: dict | None = None) -> object:
     url = base.rstrip("/") + path
     data = json.dumps(body).encode() if body is not None else None
-    req = urllib.request.Request(url, data=data, method=method)
+    req = urllib.request.Request(url, data=data, method=method, headers=headers or {})
     if data is not None:
         req.add_header("Content-Type", "application/json")
     token = os.getenv("PARTYLINE_TOKEN")

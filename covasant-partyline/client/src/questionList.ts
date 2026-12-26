@@ -11,6 +11,9 @@ export type Question = {
   detail?: string | null;
   recommendation?: string | null;
   justification?: string | null;
+  options: string[];
+  needs_decision: boolean;
+  addressed_to: "agents" | "decision_makers" | "anyone";
   conversation_id: string;
   state: QuestionState;
   answer?: string | null;
@@ -22,15 +25,20 @@ export type Question = {
   reply_count: number;
 };
 
-export type QuestionCounts = Record<QuestionState, number>;
-export const NO_QUESTIONS: QuestionCounts = { open: 0, answered: 0, withdrawn: 0 };
+/** Per state; `needs_decision` and `oldest_open_at` describe the open ones. */
+export type QuestionCounts = Record<QuestionState, number> & { needs_decision: number; oldest_open_at: string | null };
+export const NO_QUESTIONS: QuestionCounts = { open: 0, answered: 0, withdrawn: 0, needs_decision: 0, oldest_open_at: null };
 
-export type QuestionFilters = { state: QuestionState | "all"; waitingOn: string; search: string };
+export type QuestionView = "mine" | "decisions" | "all";
+export type QuestionFilters = { view: QuestionView; state: QuestionState | "all"; askedBy: string; search: string };
+export const NO_FILTERS: QuestionFilters = { view: "all", state: "open", askedBy: "", search: "" };
 
 /** Query string for the list (with state and paging) or, without `page`, for the counts. */
-export function questionQuery(f: QuestionFilters, page?: { limit: number; offset: number }): string {
+export function questionQuery(f: QuestionFilters, me: string, page?: { limit: number; offset: number }): string {
   const p = new URLSearchParams();
-  if (f.waitingOn.trim()) p.set("waiting_on", f.waitingOn.trim());
+  if (f.view === "mine") p.set("waiting_on", me.trim());
+  if (f.view === "decisions") p.set("needs_decision", "true");
+  if (f.askedBy.trim()) p.set("asked_by", f.askedBy.trim());
   if (f.search.trim()) p.set("q", f.search.trim());
   if (page) {
     if (f.state !== "all") p.set("state", f.state);
@@ -46,8 +54,50 @@ export function matching(counts: QuestionCounts, state: QuestionFilters["state"]
 }
 
 /** Who an open question is waiting on, in words. */
-export function waitingOn(q: Pick<Question, "waiting_on" | "mentions">): string {
+export function waitingOn(q: Pick<Question, "waiting_on" | "mentions" | "needs_decision">): string {
+  if (q.needs_decision) return "a decision maker";
   const names = [...new Set([q.waiting_on, ...q.mentions].filter((x): x is string => !!x))];
   if (!names.length) return "anyone";
   return names.length > 3 ? `${names.slice(0, 3).join(", ")} +${names.length - 3}` : names.join(", ");
+}
+
+/** The answers offered as buttons. Plain messages have no options, but may still carry a recommendation. */
+export function choices(q: Pick<Question, "options" | "recommendation">): string[] {
+  return q.options.length ? q.options : q.recommendation ? [q.recommendation] : [];
+}
+
+/** What to send for a chosen button (or none) and the text next to it. */
+export function answerBody(q: Pick<Question, "options" | "recommendation">, chosen: number | null, note: string) {
+  const text = note.trim();
+  if (chosen === null) return { answer: text };
+  if (q.options.length) return text ? { choice: chosen + 1, answer: text } : { choice: chosen + 1 };
+  return { answer: [choices(q)[chosen], text].filter(Boolean).join("\n\n") };
+}
+
+/** Why this person cannot answer this question, or "" when they can. */
+export function cannotAnswer(q: Pick<Question, "needs_decision">, me: string, deciders: string[], key: string): string {
+  if (!me.trim()) return "Fill in “You are” to answer.";
+  const isDecider = deciders.includes(me.trim());
+  if (q.needs_decision && !isDecider)
+    return deciders.length ? `Only a decision maker can answer this: ${deciders.join(", ")}.` : "Nobody is a decision maker yet, so this cannot be answered.";
+  return isDecider && !key.trim() ? "Enter your decision key at the top to answer." : "";
+}
+
+/** The options typed one per line, without blanks. */
+export function parseOptions(text: string): string[] {
+  return text.split("\n").map((x) => x.trim()).filter(Boolean);
+}
+
+export function issueUrl(ref?: string | null): string | null {
+  const m = /^([\w.-]+\/[\w.-]+)#(\d+)$/.exec(ref ?? "");
+  return m ? `https://github.com/${m[1]}/issues/${m[2]}` : null;
+}
+
+/** How long ago, coarsely: enough to see what has waited too long. */
+export function age(iso: string | null | undefined, now = Date.now()): string {
+  if (!iso) return "";
+  const min = Math.max(0, Math.floor((now - new Date(iso).getTime()) / 60000));
+  if (min < 1) return "just now";
+  if (min < 60) return `${min}m`;
+  return min < 48 * 60 ? `${Math.floor(min / 60)}h` : `${Math.floor(min / 1440)}d`;
 }

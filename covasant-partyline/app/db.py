@@ -400,6 +400,15 @@ CREATE TABLE IF NOT EXISTS questions (
 CREATE INDEX IF NOT EXISTS idx_questions_state ON questions (state, id);
 CREATE INDEX IF NOT EXISTS idx_questions_waiting_on ON questions (waiting_on, state);
 
+-- Seats that may answer a question marked needs_decision (#140). Written only by the database owner through
+-- scripts/decision_makers.py. key_hash is a SHA-256 of the key, never the key. See app/deciders.py.
+CREATE TABLE IF NOT EXISTS decision_makers (
+    agent_id   TEXT        PRIMARY KEY,
+    key_hash   TEXT        NOT NULL,
+    granted_by TEXT        NOT NULL,
+    granted_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS checkpoints (
     agent_id             TEXT PRIMARY KEY,
     last_read_message_id BIGINT NOT NULL DEFAULT 0,
@@ -542,6 +551,9 @@ _REPLICA_IDENTITY = [
 # backfill, CREATE INDEX IF NOT EXISTS). Fresh DBs get conversation_id from the CREATE
 # above; these bring already-provisioned DBs up to date. See docs/adr/2026-07-11-*.
 _MIGRATIONS = [
+    # Questions only a decision maker can answer (#140).
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS needs_decision BOOLEAN NOT NULL DEFAULT false",
+    "ALTER TABLE questions ADD COLUMN IF NOT EXISTS options TEXT[] NOT NULL DEFAULT '{}'",
     # Work-queue phase 1: ownership handoff on the progress ledger (docs/PROPOSAL_Unified_Work_Queue).
     "ALTER TABLE progress_tasks ADD COLUMN IF NOT EXISTS next_action TEXT",
     "ALTER TABLE progress_tasks ADD COLUMN IF NOT EXISTS handoff_to TEXT",
@@ -1960,6 +1972,10 @@ def post_message_conn(
         if tag_everyone and not active_ids
         else []
     ) if tag_everyone else []
+    if message_type == "question":
+        from . import questions
+
+        mentions = questions.mention_decision_makers(conn, agent_id, recipient, mentions, metadata)
     recipient_presence, warnings = _check_delivery(
         conn, recipient, mentions, allow_unregistered_recipient
     )
@@ -1996,8 +2012,6 @@ def post_message_conn(
     ).fetchone()
     _heartbeat(conn, agent_id)
     if message_type == "question":
-        from . import questions
-
         warnings += questions.track(conn, row)
     if message_type == "blocked":
         _set_agent_work_status_conn(

@@ -15,6 +15,8 @@ export async function explainPostFailure(r: Response): Promise<string> {
       return `No agent has ever registered as "${detail.recipient}", so this could never be delivered.${near}`;
     }
     if (typeof detail === "string") return detail;
+    if (Array.isArray(detail) && detail.length)
+      return detail.map((e) => String(e?.msg ?? "invalid input").replace(/^Value error, /, "")).join("; ");
   } catch {
     /* fall through to the status code */
   }

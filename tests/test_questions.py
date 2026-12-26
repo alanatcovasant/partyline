@@ -17,7 +17,7 @@ async def q(client):
         await client.post("/api/agents", json={"agent_id": ag, "owner": "test", "repo": repo})
 
     async def ask(expect=200, **kw):
-        body = {"agent_id": a, "question": "Ship it?", "recommendation": "Yes", "justification": "Tests pass",
+        body = {"agent_id": a, "question": "Ship it?", "options": ["Yes", "No"], "detail": "Two options", "recommendation": "Yes", "justification": "Tests pass",
                 "recipient": b, "repo": repo, **kw}
         r = await client.post("/api/questions", json=body)
         assert r.status_code == expect, r.text
@@ -51,7 +51,7 @@ async def test_a_question_posted_by_an_existing_route_is_tracked_and_warned_abou
     r = await q.client.post("/api/messages", json={"agent_id": q.a, "message_type": "question", "recipient": q.b,
                                                    "repo": q.repo, "issue_ref": "o/r#1", "payload": "Which port?"})
     rest = r.json()
-    assert any("no recommendation or justification" in w for w in rest["delivery_warnings"])
+    assert any("no options or recommendation or justification" in w for w in rest["delivery_warnings"])
     mcp = await mcp_server.post_message(q.a, "question", q.b, q.repo, summary="Which host?", payload="It is unclear")
     await q.client.post("/api/messages", json={"agent_id": q.a, "message_type": "status", "repo": q.repo, "payload": "hi"})
     got = await q.ls()
@@ -62,15 +62,13 @@ async def test_a_question_posted_by_an_existing_route_is_tracked_and_warned_abou
 
 @pytest.mark.anyio
 async def test_the_recommendation_reaches_the_reader_and_is_stored_apart_from_the_detail(q):
-    out = await q.ask(detail="Two options")
+    out = await q.ask()
     assert not [w for w in out["warnings"] if "tracked" in w] and out["detail"] == "Two options"
     assert (out["recommendation"], out["justification"]) == ("Yes", "Tests pass")
     msg = (await q.unread(q.b))[-1]
     assert msg["id"] == out["id"] and msg["message_type"] == "question"
     full = (await q.client.get(f"/api/conversations/{out['conversation_id']}")).json()[0]
-    assert full["payload"] == "Two options\n\nRecommendation: Yes\nBecause: Tests pass"
-    partial = await q.ask(justification="  ")
-    assert ["no justification:" in w for w in partial["warnings"] if "tracked" in w] == [True]
+    assert full["payload"] == "Two options\n\nOptions: \n1. Yes\n2. No\nRecommendation: Yes\nBecause: Tests pass"
 
 
 @pytest.mark.anyio
@@ -144,12 +142,13 @@ async def test_filters_order_and_counts(q):
     await q.act(one["id"], "answer", agent_id=q.b, answer="zebra")
     ids = lambda rows: [r["id"] for r in rows]  # noqa: E731
     assert ids(await q.ls()) == [two["id"], three["id"], one["id"]]     # open oldest first, then closed
-    assert ids(await q.ls(state="open", waiting_on=q.b)) == [two["id"]]  # a mention counts as being asked
+    assert ids(await q.ls(state="open", waiting_on=q.b)) == [two["id"], three["id"]]  # a mention counts as being asked
     assert ids(await q.ls(issue_ref="o/r#5")) == ids(await q.ls(q="ZEBRA")) == ids(await q.ls(q="100%")) == [one["id"]]
     assert ids(await q.ls(q="1%s")) == []                                # % is literal, not a wildcard
     assert ids(await q.ls(limit=1, offset=1)) == [three["id"]] and await q.ls(asked_by=q.b) == []
     counts = (await q.client.get("/api/questions/counts", params={"repo": q.repo})).json()
-    assert counts == {"open": 2, "answered": 1, "withdrawn": 0}
+    assert counts.pop("oldest_open_at")[:19] == two["created_at"][:19]
+    assert counts == {"open": 2, "answered": 1, "withdrawn": 0, "needs_decision": 0}
 
 
 @pytest.mark.anyio
@@ -191,11 +190,13 @@ async def test_mcp_tools_cover_the_lifecycle_and_return_refusals_as_data(q):
 
     names = {t.name for t in await m.mcp.list_tools()}
     assert {"ask_question", "list_questions", "get_question", "answer_question", "withdraw_question"} <= names
-    asked = await m.ask_question(q.a, "Ship?", recommendation="Yes", justification="Green", recipient=q.b, repo=q.repo)
+    asked = await m.ask_question(q.a, "Ship?", ["Yes", "No"], "Yes", "Green", "All checks ran", recipient=q.b, repo=q.repo)
     assert [x["id"] for x in await m.list_questions(state="open", waiting_on=q.b)] == [asked["id"]]
-    assert (await m.withdraw_question(asked["id"], q.b))["error"] == "not_the_asker"
+    assert (await m.withdraw_question(asked["id"], q.b))["error"] == "not_allowed"
     assert (await m.answer_question(asked["id"], q.b, " "))["error"] == "refused"
     assert (await m.answer_question(asked["id"], q.b, "Yes"))["state"] == "answered"
     assert (await m.answer_question(asked["id"], q.b, "Yes"))["error"] == "refused"
     assert (await m.get_question(9_000_000_000))["error"] == "not_found"
-    assert (await m.ask_question(q.a, "Hi?", recipient=q.b + "x"))["error"] == "unknown_recipient"
+    assert (await m.ask_question(q.a, "Hi?", ["a", "b"], "a", "why", "ctx", recipient=q.b + "x"))["error"] == "unknown_recipient"
+    refused = await m.ask_question(q.a, "Hi?")
+    assert refused["error"] == "refused" and "2 to 6 different options" in refused["message"]
