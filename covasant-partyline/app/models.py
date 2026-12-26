@@ -275,7 +275,8 @@ class Message(PostMessage):
     )
     delivery_warnings: list[str] = Field(
         default_factory=list,
-        description="Reasons this may not be read soon (stale recipient, unknown mentions)",
+        description="Reasons this may not be read or answered soon (stale recipient, unknown "
+        "mentions, a question asked without a recommendation)",
     )
 
 

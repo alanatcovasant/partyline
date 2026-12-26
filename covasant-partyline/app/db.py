@@ -373,6 +373,33 @@ CREATE INDEX IF NOT EXISTS idx_messages_agent_status ON messages (agent_id, mess
 -- (Interim for PRD §7.10 until the Lakehouse Sync API is available programmatically.)
 CREATE TABLE IF NOT EXISTS messages_archive (LIKE messages INCLUDING ALL);
 
+-- Tracked questions (#136). id is the question message's id, but there is deliberately no foreign key:
+-- messages are archived out of the live table and a question must survive that. See app/questions.py.
+CREATE TABLE IF NOT EXISTS questions (
+    id                BIGINT      PRIMARY KEY,
+    asker             TEXT        NOT NULL,
+    author            TEXT,
+    waiting_on        TEXT,
+    mentions          TEXT[]      NOT NULL DEFAULT '{}',
+    repo              TEXT,
+    branch            TEXT,
+    issue_ref         TEXT,
+    question          TEXT        NOT NULL,
+    detail            TEXT,
+    recommendation    TEXT,
+    justification     TEXT,
+    conversation_id   UUID,
+    state             TEXT        NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'answered', 'withdrawn')),
+    answer            TEXT,
+    closed_by         TEXT,
+    closed_at         TIMESTAMPTZ,
+    answer_message_id BIGINT,
+    withdraw_reason   TEXT,
+    created_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS idx_questions_state ON questions (state, id);
+CREATE INDEX IF NOT EXISTS idx_questions_waiting_on ON questions (waiting_on, state);
+
 CREATE TABLE IF NOT EXISTS checkpoints (
     agent_id             TEXT PRIMARY KEY,
     last_read_message_id BIGINT NOT NULL DEFAULT 0,
@@ -1879,104 +1906,136 @@ def post_message(
     as agreement. The returned row therefore carries ``recipient_presence`` and
     ``delivery_warnings``, and an unknown recipient raises instead of succeeding quietly.
     """
-    log.info("post_message agent_id=%s type=%s recipient=%s repo=%s", agent_id, message_type, recipient, repo)
-    active_ids: list[str] = []
     with get_pool().connection() as conn:
-        if tag_everyone:
-            active_ids = [
-                row["agent_id"]
-                for row in conn.execute(
-                    """SELECT agent_id
-                       FROM agents
-                       WHERE agent_id <> %s
-                         AND last_heartbeat > now() - make_interval(secs => %s)
-                       ORDER BY agent_id""",
-                    (agent_id, settings.presence_idle_seconds),
-                ).fetchall()
-            ]
-            # Explicit mentions remain authoritative (including a deliberate self-mention),
-            # while the expanded output is deterministic and duplicate-free.
-            mentions = sorted({x for x in [*mentions, *active_ids] if x})
-        tag_warning = (
-            ["tag_everyone matched no other non-stale agents"]
-            if tag_everyone and not active_ids
-            else []
-        ) if tag_everyone else []
-        recipient_presence, warnings = _check_delivery(
-            conn, recipient, mentions, allow_unregistered_recipient
-        )
-        warnings = tag_warning + warnings
-        row = conn.execute(
-            f"""INSERT INTO messages
-                 (agent_id, author, message_type, recipient, repo, branch,
-                  resource_path, issue_ref, summary, payload, metadata, mentions, reply_to_id,
-                  conversation_id, event_time, received_at)
-               VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
-                       -- inherit the parent's thread on a reply, else start a new one
-                       COALESCE((SELECT conversation_id FROM messages WHERE id = %s),
-                                gen_random_uuid()),
-                       COALESCE(%s::timestamptz, now()), now())
-               RETURNING {_MSG_COLS}""",
-            (
-                agent_id,
-                author,
-                message_type,
-                recipient,
-                repo,
-                branch,
-                resource_path,
-                issue_ref,
-                summary,
-                payload,
-                json.dumps(metadata),
-                mentions,
-                reply_to_id,
-                reply_to_id,  # again: for the COALESCE subquery that resolves the thread
-                event_time,
-            ),
-        ).fetchone()
-        _heartbeat(conn, agent_id)
-        if message_type == "blocked":
-            _set_agent_work_status_conn(
-                conn,
-                agent_id,
-                "blocked",
-                summary or payload or "blocked",
-                issue_ref,
-            )
-        # Sprint board refs mentioned in the message get queued for GitHub re-sync (#44).
-        for _m in re.finditer(r"([\w.-]+/[\w.-]+)#(\d+)", f"{summary or ''} {payload or ''}"):
-            enqueue_sprint_refresh(conn, _m.group(1), int(_m.group(2)),
-                                   reason="issue-mentioned", source="message",
-                                   requested_by=agent_id)
-        # Postgres NOTIFY has an 8000-byte payload limit; truncate the message
-        # body so we never hit it (the full text is always in the DB row).
-        notify_payload = payload[:7000] if payload and len(payload) > 7000 else payload
-        conn.execute(
-            "SELECT pg_notify(%s, %s)",
-            (
-                NOTIFY_CHANNEL,
-                json.dumps(
-                    {
-                        "id": row["id"],
-                        "agent_id": agent_id,
-                        "message_type": message_type,
-                        "recipient": recipient,
-                        "repo": repo,
-                        "branch": branch,
-                        "resource_path": resource_path,
-                        "summary": summary,
-                        "payload": notify_payload,
-                        "mentions": mentions,
-                        "reply_to_id": reply_to_id,
-                        "conversation_id": row["conversation_id"],
-                        "created_at": str(row["created_at"]),
-                        "event_time": str(row["event_time"]),
-                    }
-                ),
-            ),
+        row = post_message_conn(
+            conn, agent_id, message_type, recipient, repo, branch, resource_path, issue_ref, payload, metadata,
+            mentions, reply_to_id, author, summary, event_time,
+            allow_unregistered_recipient=allow_unregistered_recipient, tag_everyone=tag_everyone,
         )
         conn.commit()
+    return row
+
+
+_NOTIFY_MAX_BYTES = 7900  # Postgres refuses a NOTIFY payload of 8000 bytes or more
+
+
+def _notify_json(note: dict) -> str:
+    """Encode a push notification, shortening payload then summary until it fits (the full text is always in
+    the DB row). Measured on the ENCODED size: newlines, quotes and non-ASCII text grow when escaped, and an
+    oversized NOTIFY fails the whole post."""
+    out = json.dumps(note)
+    for field in ("payload", "summary"):
+        while len(out) > _NOTIFY_MAX_BYTES and note[field]:
+            note = {**note, field: note[field][: len(note[field]) * 3 // 4]}
+            out = json.dumps(note)
+    return out
+
+
+def post_message_conn(
+    conn, agent_id, message_type, recipient, repo, branch, resource_path, issue_ref, payload, metadata: dict,
+    mentions: list[str], reply_to_id: int | None, author, summary=None, event_time=None, *,
+    allow_unregistered_recipient: bool = False, tag_everyone: bool = False, conversation_id: str | None = None,
+) -> dict:
+    """`post_message` inside the caller's transaction; the caller commits. ``conversation_id`` pins the
+    thread for a reply whose parent has been archived (otherwise it is inherited from the parent)."""
+    log.info("post_message agent_id=%s type=%s recipient=%s repo=%s", agent_id, message_type, recipient, repo)
+    active_ids: list[str] = []
+    if tag_everyone:
+        active_ids = [
+            row["agent_id"]
+            for row in conn.execute(
+                """SELECT agent_id
+                   FROM agents
+                   WHERE agent_id <> %s
+                     AND last_heartbeat > now() - make_interval(secs => %s)
+                   ORDER BY agent_id""",
+                (agent_id, settings.presence_idle_seconds),
+            ).fetchall()
+        ]
+        # Explicit mentions remain authoritative (including a deliberate self-mention),
+        # while the expanded output is deterministic and duplicate-free.
+        mentions = sorted({x for x in [*mentions, *active_ids] if x})
+    tag_warning = (
+        ["tag_everyone matched no other non-stale agents"]
+        if tag_everyone and not active_ids
+        else []
+    ) if tag_everyone else []
+    recipient_presence, warnings = _check_delivery(
+        conn, recipient, mentions, allow_unregistered_recipient
+    )
+    warnings = tag_warning + warnings
+    row = conn.execute(
+        f"""INSERT INTO messages
+             (agent_id, author, message_type, recipient, repo, branch,
+              resource_path, issue_ref, summary, payload, metadata, mentions, reply_to_id,
+              conversation_id, event_time, received_at)
+           VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s,
+                   -- inherit the parent's thread on a reply, else start a new one
+                   COALESCE(%s::uuid, (SELECT conversation_id FROM messages WHERE id = %s),
+                            gen_random_uuid()),
+                   COALESCE(%s::timestamptz, now()), now())
+           RETURNING {_MSG_COLS}""",
+        (
+            agent_id,
+            author,
+            message_type,
+            recipient,
+            repo,
+            branch,
+            resource_path,
+            issue_ref,
+            summary,
+            payload,
+            json.dumps(metadata),
+            mentions,
+            reply_to_id,
+            conversation_id,
+            reply_to_id,  # again: for the COALESCE subquery that resolves the thread
+            event_time,
+        ),
+    ).fetchone()
+    _heartbeat(conn, agent_id)
+    if message_type == "question":
+        from . import questions
+
+        warnings += questions.track(conn, row)
+    if message_type == "blocked":
+        _set_agent_work_status_conn(
+            conn,
+            agent_id,
+            "blocked",
+            summary or payload or "blocked",
+            issue_ref,
+        )
+    # Sprint board refs mentioned in the message get queued for GitHub re-sync (#44).
+    for _m in re.finditer(r"([\w.-]+/[\w.-]+)#(\d+)", f"{summary or ''} {payload or ''}"):
+        enqueue_sprint_refresh(conn, _m.group(1), int(_m.group(2)),
+                               reason="issue-mentioned", source="message",
+                               requested_by=agent_id)
+    conn.execute(
+        "SELECT pg_notify(%s, %s)",
+        (
+            NOTIFY_CHANNEL,
+            _notify_json(
+                {
+                    "id": row["id"],
+                    "agent_id": agent_id,
+                    "message_type": message_type,
+                    "recipient": recipient,
+                    "repo": repo,
+                    "branch": branch,
+                    "resource_path": resource_path,
+                    "summary": summary,
+                    "payload": payload,
+                    "mentions": mentions,
+                    "reply_to_id": reply_to_id,
+                    "conversation_id": row["conversation_id"],
+                    "created_at": str(row["created_at"]),
+                    "event_time": str(row["event_time"]),
+                }
+            ),
+        ),
+    )
     # Reported on the write, not left for the sender to infer from silence later.
     row["recipient_presence"] = recipient_presence
     row["delivery_warnings"] = warnings

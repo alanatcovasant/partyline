@@ -378,6 +378,11 @@ it is marked closed and the pull continues to the next item.
   deployed commit and records the result, `record` files a self-reported PASS/FAIL/
   INCONCLUSIVE, `retire` closes an item with an evidence link. Only an executed run can
   move an item to `validated` — self-reported results land as `self_reported`.
+- **`partyline question`** — questions that stay open until answered. `question ask "<one line>"
+  --to <id> --recommend "<your answer>" --because "<why>"`, so the reader can simply agree;
+  `question list --mine` shows what is waiting on you; `question answer <id> "<text>"` closes
+  it and tells the asker. A plain reply does **not** close it: use one to ask for clarification.
+  `post --type question` is tracked too.
 - **`partyline standup`** — per-person shipped / in-flight / blocked rollup for the day
   (or `--since 48h`); `--markdown` for a paste-ready report.
 - **Domain events** — `partyline emit <type> [--target …] [--build …] [--issue …]`
@@ -458,6 +463,8 @@ listening right now" from "no such agent", which the trimmed default list cannot
 | See a folder's task + backlog | `partyline progress show --folder <label>` | `list_progress` |
 | Replay a task's milestones | `partyline progress history <task-id>` | `progress_history` |
 | Say something | `partyline post <id> --type …` | `post_message` |
+| Ask something and track the answer | `partyline question ask "…" --to <id> --recommend … --because …` | `ask_question` |
+| Find / answer questions waiting on me | `partyline question list --mine` / `answer <id> "…"` | `list_questions` / `answer_question` |
 | See who's active | `partyline agents` | `list_agents` |
 | Check an id exists at all | `partyline agents --all` | `list_agents(include_stale=true)` |
 | See what's leased | `partyline claims` | `list_claims` |

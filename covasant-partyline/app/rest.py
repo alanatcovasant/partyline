@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import events, handoff, progress, sprint, standup, vq, workq
+from . import events, handoff, progress, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -623,6 +623,18 @@ async def agent_presence_diagnostics(
     return diag
 
 
+def _unknown_recipient(exc: db.UnknownRecipient) -> HTTPException:
+    return HTTPException(
+        status_code=400,
+        detail={
+            "error": "unknown_recipient",
+            "recipient": exc.recipient,
+            "message": str(exc),
+            "suggestions": exc.suggestions,
+        },
+    )
+
+
 @router.post("/messages", response_model=Message)
 async def post_message(body: PostMessage, request: Request) -> dict:
     """Post a message. 400s on a recipient that has never registered.
@@ -655,15 +667,7 @@ async def post_message(body: PostMessage, request: Request) -> dict:
         )
     except db.UnknownRecipient as exc:
         log.warning("post_message REFUSED agent_id=%s recipient=%s", body.agent_id, exc.recipient)
-        raise HTTPException(
-            status_code=400,
-            detail={
-                "error": "unknown_recipient",
-                "recipient": exc.recipient,
-                "message": str(exc),
-                "suggestions": exc.suggestions,
-            },
-        )
+        raise _unknown_recipient(exc)
     log.info(
         "post_message ok id=%s agent_id=%s type=%s recipient=%s mentions=%s repo=%s branch=%s warnings=%s",
         row.get("id"),
@@ -686,6 +690,66 @@ async def get_messages(after_id: int = 0, limit: int = 500, latest: bool = False
     if latest:
         return await run_in_threadpool(db.get_recent, limit)
     return await run_in_threadpool(db.get_since, after_id, limit)
+
+
+def _question_call(fn, *args, **kwargs):
+    try:
+        return fn(*args, **kwargs)
+    except db.UnknownRecipient as exc:
+        raise _unknown_recipient(exc)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc))
+    except PermissionError as exc:
+        raise HTTPException(403, str(exc))
+    except ValueError as exc:
+        raise HTTPException(409, str(exc))
+
+
+@router.post("/questions")
+async def ask_question(body: questions.Ask, request: Request) -> dict:
+    """Ask a tracked question. It is an ordinary `question` message as well, so it is delivered as one."""
+    out = await run_in_threadpool(_question_call, questions.ask, body, await resolve_author(request))
+    await _seat_touch(body.agent_id, None, body.repo, body.branch, body.issue_ref)
+    return out
+
+
+@router.get("/questions")
+async def list_questions(
+    state: questions.State | None = None, waiting_on: str | None = None, asked_by: str | None = None,
+    repo: str | None = None, issue_ref: str | None = None, q: str | None = None,
+    limit: int = Query(100, ge=1, le=500), offset: int = Query(0, ge=0),
+) -> list[dict]:
+    """Open questions first (oldest first), then closed ones (newest first). Filters are AND-combined."""
+    return await run_in_threadpool(
+        questions.list_questions, limit, offset, state=state, waiting_on=waiting_on, asked_by=asked_by,
+        repo=repo, issue_ref=issue_ref, q=q)
+
+
+@router.get("/questions/counts")
+async def count_questions(waiting_on: str | None = None, asked_by: str | None = None, repo: str | None = None,
+                          issue_ref: str | None = None, q: str | None = None) -> dict:
+    return await run_in_threadpool(questions.counts, waiting_on=waiting_on, asked_by=asked_by, repo=repo,
+                                   issue_ref=issue_ref, q=q)
+
+
+@router.delete("/questions")
+async def purge_questions(repo: str) -> dict:
+    return await run_in_threadpool(_question_call, questions.purge_test_repo, repo)
+
+
+@router.get("/questions/{question_id}")
+async def get_question(question_id: int) -> dict:
+    return await run_in_threadpool(_question_call, questions.show, question_id)
+
+
+@router.post("/questions/{question_id}/answer")
+async def answer_question(question_id: int, body: questions.Answer, request: Request) -> dict:
+    return await run_in_threadpool(_question_call, questions.answer, question_id, body, await resolve_author(request))
+
+
+@router.post("/questions/{question_id}/withdraw")
+async def withdraw_question(question_id: int, body: questions.Withdraw, request: Request) -> dict:
+    return await run_in_threadpool(_question_call, questions.withdraw, question_id, body, await resolve_author(request))
 
 
 @router.get("/search")
