@@ -18,7 +18,7 @@ from datetime import date as date_type
 from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException, Query, Request
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 from starlette.responses import Response, StreamingResponse
 
@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import deciders, events, handoff, progress, questions, sprint, standup, vq, workq
+from . import deciders, events, handoff, people, progress, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -435,15 +435,38 @@ async def whoami(request: Request) -> dict:
     """Best-effort identity of the browser user, for prefilling the dashboard's "from".
 
     Databricks Apps authenticate the user via workspace SSO at the reverse proxy and
-    forward identity headers to us — independent of OBO (auth.py), which stays off. These
-    ``X-Forwarded-*`` headers are only injected for interactive browser sessions, so an
-    M2M/curl caller (or local dev) sees nulls; the SPA treats null as "no prefill". No SDK
-    call, no token — the proxy already vouched for the user.
+    forward identity headers to us — independent of OBO (auth.py), which stays off. The proxy
+    sets them on EVERY request made with a person's login, a CLI or agent call included, and
+    replaces values a caller sends: they say whose login it is, not that the person is present.
+    Local dev sees nulls; the SPA treats null as "no prefill". No SDK call, no token.
     """
     return {
         "user_name": request.headers.get("x-forwarded-preferred-username"),
         "email": request.headers.get("x-forwarded-email"),
     }
+
+
+class PersonName(BaseModel):
+    name: str = Field(min_length=1, max_length=200)
+
+
+@router.get("/people/me")
+async def person_me(request: Request) -> dict:
+    """The signed-in person, by email, with the other names linked to them."""
+    return await run_in_threadpool(people.me, people.signed_in(request.headers))
+
+
+@router.post("/people/me/names")
+async def link_person_name(body: PersonName, request: Request) -> dict:
+    """Link another of your names. Needs the decision key when you or that name is a decision maker."""
+    return await run_in_threadpool(_question_call, people.link, people.signed_in(request.headers), body.name,
+                                   request.headers.get(deciders.HEADER))
+
+
+@router.delete("/people/me/names")
+async def unlink_person_name(name: str, request: Request) -> dict:
+    return await run_in_threadpool(_question_call, people.unlink, people.signed_in(request.headers), name,
+                                   request.headers.get(deciders.HEADER))
 
 
 @router.post("/agents", response_model=Agent)

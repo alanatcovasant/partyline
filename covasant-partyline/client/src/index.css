@@ -2116,4 +2116,6 @@ h2 button.link {
 }
 .question-form button { justify-self: start; }
 .question-reply { border-left: 3px solid var(--line); padding-left: 0.6rem; }
+.question-key { display: grid; gap: 0.3rem; margin-top: 0.6rem; padding: 0.6rem 0.75rem; border: 1px solid #d97706; border-radius: 6px; }
+.question-key input { max-width: 26rem; padding: 0.4rem 0.5rem; font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line); border-radius: 6px; }
 .question-actions { display: flex; flex-wrap: wrap; gap: 0.5rem; margin-top: 0.5rem; }

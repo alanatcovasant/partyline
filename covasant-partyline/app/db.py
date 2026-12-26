@@ -409,6 +409,14 @@ CREATE TABLE IF NOT EXISTS decision_makers (
     granted_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
+-- person, with the decision key when a role is involved. See app/people.py.
+CREATE TABLE IF NOT EXISTS person_names (
+    name      TEXT        PRIMARY KEY,
+    person    TEXT        NOT NULL,
+    linked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 CREATE TABLE IF NOT EXISTS checkpoints (
     agent_id             TEXT PRIMARY KEY,
     last_read_message_id BIGINT NOT NULL DEFAULT 0,
@@ -1951,6 +1959,9 @@ def post_message_conn(
     """`post_message` inside the caller's transaction; the caller commits. ``conversation_id`` pins the
     thread for a reply whose parent has been archived (otherwise it is inherited from the parent)."""
     log.info("post_message agent_id=%s type=%s recipient=%s repo=%s", agent_id, message_type, recipient, repo)
+    from . import people
+
+    recipient, mentions = people.address(conn, recipient, mentions)
     active_ids: list[str] = []
     if tag_everyone:
         active_ids = [
@@ -2076,10 +2087,14 @@ def get_since(
     where = "id > %s"
     params: list = [after_id]
     if for_agent is not None:
-        where += " AND (recipient = %s OR %s = ANY(mentions))"
-        params += [for_agent, for_agent]
-    params.append(limit)
+        where += " AND (recipient = ANY(%s) OR mentions && %s)"
     with get_pool().connection() as conn:
+        if for_agent is not None:
+            from . import people
+
+            names = people.names_of(conn, for_agent)  # a person's linked names share one inbox
+            params += [names, names]
+        params.append(limit)
         return conn.execute(
             f"SELECT * FROM (SELECT {cols} FROM messages WHERE {where} "
             f"ORDER BY id ASC LIMIT %s) w ORDER BY event_time ASC, id ASC",

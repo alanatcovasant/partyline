@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import progress, questions
+from . import deciders, people, progress, questions
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -312,6 +312,28 @@ async def _question(fn, *args, **kwargs):
         return {"error": "not_allowed", "message": str(exc)}
     except ValueError as exc:  # already closed, or invalid input (pydantic's ValidationError is a ValueError)
         return {"error": "refused", "message": str(exc)}
+
+
+def _headers() -> dict:
+    """Headers of the HTTP request behind this tool call; empty when there is none, as in tests."""
+    try:
+        return mcp.get_context().request_context.request.headers
+    except (AttributeError, LookupError, ValueError):
+        return {}
+
+
+@mcp.tool()
+async def person_names(action: str = "show", name: str | None = None) -> dict:
+    """The person whose sign-in this connection uses, and their other names on the line. `action` is show, link
+    or unlink; the last two take `name`. Only do that when the person asks. When a decision maker is involved the
+    connection must send their key in the X-Partyline-Decision-Key header; never pass a key as an argument."""
+    headers = _headers()
+    person, key = people.signed_in(headers), headers.get(deciders.HEADER)
+    if action == "show":
+        return await run_in_threadpool(people.me, person)
+    if action not in ("link", "unlink") or not name:
+        return {"error": "refused", "message": "action is show, link or unlink, and the last two need a name"}
+    return await _question(people.link if action == "link" else people.unlink, person, name, key)
 
 
 @mcp.tool()

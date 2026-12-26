@@ -15,6 +15,8 @@ import hashlib
 import hmac
 import secrets
 
+from . import people
+
 HEADER = "X-Partyline-Decision-Key"
 
 
@@ -23,7 +25,9 @@ def _hash(key: str) -> str:
 
 
 def grant(conn, agent_id: str) -> str:
-    """Make a registered seat a decision maker and return its new key. Granting again replaces the key."""
+    """Make a registered seat a decision maker and return its new key. Granting again replaces the key.
+    A linked name grants it to the person."""
+    agent_id = people.person_of(conn, agent_id)
     if not conn.execute("SELECT 1 FROM agents WHERE agent_id = %s", (agent_id,)).fetchone():
         raise LookupError(f"no agent has registered as {agent_id}")
     key = "pldk_" + secrets.token_urlsafe(32)
@@ -35,6 +39,7 @@ def grant(conn, agent_id: str) -> str:
 
 
 def revoke(conn, agent_id: str) -> bool:
+    agent_id = people.person_of(conn, agent_id)
     return conn.execute("DELETE FROM decision_makers WHERE agent_id = %s", (agent_id,)).rowcount > 0
 
 
@@ -51,14 +56,20 @@ def list_names() -> list[str]:
 
 def check_answer(conn, question: dict, agent_id: str, key: str | None) -> None:
     """Raise PermissionError unless this seat may answer this question with this key."""
+    if agent_id in names(conn):
+        check_key(conn, agent_id, key)
+    elif question["needs_decision"]:
+        raise PermissionError(f"question {question['id']} needs a decision maker and {agent_id} is not one; "
+                              "you can reply to it, which leaves it open")
+
+
+def check_key(conn, agent_id: str, key: str | None) -> None:
+    """Raise PermissionError unless `key` proves this decision maker."""
     row = conn.execute("SELECT key_hash FROM decision_makers WHERE agent_id = %s", (agent_id,)).fetchone()
     if not row:
-        if question["needs_decision"]:
-            raise PermissionError(f"question {question['id']} needs a decision maker and {agent_id} is not one; "
-                                  "you can reply to it, which leaves it open")
-        return
+        raise PermissionError(f"{agent_id} is not a decision maker")
     if not key:
-        raise PermissionError(f"{agent_id} is a decision maker, so answering as it needs its decision key: use the "
+        raise PermissionError(f"{agent_id} is a decision maker, so acting as it needs its decision key: use the "
                               "dashboard, or the CLI with decisionKey in .partyline/config.json")
     if not hmac.compare_digest(row["key_hash"], _hash(key)):
         raise PermissionError(f"that is not the decision key for {agent_id}")

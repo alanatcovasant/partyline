@@ -165,12 +165,12 @@ tests/                                 # pytest suite (unit + DB-backed API test
 ## Surfaces
 
 - **`/mcp`** — MCP server (Streamable HTTP), the **opt-in** typed-tool interface (loaded
-  per-epic, not always-on). 28 tools across six areas — agents (`register_agent`,
+  per-epic, not always-on). 29 tools across seven areas — agents (`register_agent`,
   `update_agent_runtime`, `list_agents`), messages (`post_message`, `get_unread`,
   `get_since`, `search_messages`, `get_conversation`, `ack_checkpoint`), claims
   (`claim_work_item`, `claim_resource`, `release_resource`, `list_claims`), progress
   (`record_progress`, `list_progress`, `progress_history`), events (`subscribe_event`,
-  `list_subscriptions`, `cancel_subscription`), questions (`ask_question`, `list_questions`,
+  `list_subscriptions`, `cancel_subscription`), people (`person_names`), questions (`ask_question`, `list_questions`,
   `get_question`, `answer_question`, `withdraw_question`), sprints (`get_sprint`, `list_sprints`,
   `get_sprint_summary`, `get_sprint_items`, `get_sprint_full`, `create_or_update_sprint`),
   and seats (`update_seat`, `get_seat`, `list_seats`); plus two guided prompts
@@ -465,8 +465,20 @@ python scripts/decision_makers.py grant alan_orch_1 --clone ~/code/orch   # save
 python scripts/decision_makers.py list                                    # also: revoke <agent>
 ```
 
+**One person, several names.** A person is their Databricks sign-in email. Other names they have used on
+the dashboard can be linked to it, so they share one role and one inbox: on the Questions page choose
+"Link another of my names", or:
+
+```bash
+partyline person show                          # who you are signed in as, and your linked names
+partyline person link human_alan --ask-key     # needs your decision key if a role is involved
+```
+
+Agents that use your login carry your email too. That is why the key is still needed, and why an agent's
+id cannot be linked.
+
 The key proves the seat, because agent ids are self-declared. Every answer in a decision maker's name
-needs it, also to ordinary questions. The dashboard asks for it next to "You are"; the CLI reads
+needs it, also to ordinary questions. The dashboard asks for it on the question; the CLI reads
 `decisionKey` from `.partyline/config.json`, or `PARTYLINE_DECISION_KEY`. Run `grant` in your own
 terminal, since an agent can read what its session prints. This prevents mistakes and casual
 impersonation. It does not stop an agent that uses the owner's database login or reads another seat's

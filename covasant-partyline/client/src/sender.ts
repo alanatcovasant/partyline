@@ -23,25 +23,31 @@ export async function explainPostFailure(r: Response): Promise<string> {
   return `HTTP ${r.status}`;
 }
 
+/** The person's sign-in name when `current` is empty or just another name of theirs; otherwise `current`. */
+export function samePerson(current: string, person: string, names: string[]): string {
+  const typed = current.trim().toLowerCase();
+  return !typed || typed === person || names.some((n) => n.toLowerCase() === typed) ? person : current;
+}
+
 /** Who the human at the dashboard is posting as; shared by every form that writes to the line. */
 export function useSender() {
   const [from, setFrom] = useState(() => localStorage.getItem("partyline.from") ?? "");
   // The workspace-SSO identity, once resolved. Held in state so a "use my name" button can
   // offer it on demand — the auto-prefill below only fires for an empty box on load.
   const [me, setMe] = useState<string | null>(null);
+  const [names, setNames] = useState<string[]>([]);
 
-  // Prefill "from" with the workspace-SSO user (Databricks Apps forwards their identity;
-  // see GET /api/whoami). Only fills a still-empty field, so a remembered/typed value and
-  // in-flight edits always win. Nulls (local dev, M2M) just leave the placeholder.
+  // Prefill "from" with the workspace-SSO user's email (Databricks Apps forwards it; see
+  // GET /api/people/me), which is who they are on the line. A remembered or typed value wins,
+  // unless it is only another name for the same person. Nulls (local dev) leave the placeholder.
   useEffect(() => {
     let cancelled = false;
-    fetch("/api/whoami")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((who) => {
-        const name = who?.user_name || who?.email;
-        if (cancelled || !name) return;
-        setMe(name);
-        setFrom((current) => (current ? current : name));
+    Promise.all(["/api/people/me", "/api/whoami"].map((url) => fetch(url).then((r) => (r.ok ? r.json() : null))))
+      .then(([person, who]) => {
+        if (cancelled || !person?.person) return;
+        setMe(person.person);
+        setNames(person.names);
+        setFrom((current) => samePerson(current, person.person, [...person.names, who?.user_name ?? ""]));
       })
       .catch(() => {}); // best-effort: identity prefill never blocks composing
     return () => {
@@ -66,5 +72,5 @@ export function useSender() {
     }).catch(() => {});
   }, [from]);
 
-  return { from, setFrom, me, register };
+  return { from, setFrom, me, names, setNames, register };
 }
