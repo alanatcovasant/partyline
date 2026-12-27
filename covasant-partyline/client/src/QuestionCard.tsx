@@ -55,6 +55,7 @@ export function QuestionCard({ q, me, person, deciders, confirmed, busy, post }:
         {!open && <span className={`tag ${q.state === "answered" ? "t-done" : ""}`}>{q.state}</span>}
         <span title={when(q.created_at)}>asked by <b>{q.asker}</b>, {age(q.created_at)}{age(q.created_at) === "just now" ? "" : " ago"}</span>
         {open && <span>waiting on {waitingOn(q)}</span>}
+        {open && q.assignees.length > 0 && <span>issue assigned to {q.assignees.join(", ")}</span>}
         {q.issue_ref && (issue ? <a href={issue} target="_blank" rel="noreferrer">{q.issue_ref}</a> : <span>{q.issue_ref}</span>)}
         <span>#{q.id}</span>
       </div>

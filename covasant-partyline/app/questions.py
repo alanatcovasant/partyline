@@ -84,18 +84,23 @@ class Withdraw(BaseModel):
 
 # reply_count: later messages in the same thread, live or archived, without the recorded answer itself
 _UNADDRESSED = "(COALESCE(q.waiting_on, '') = '' AND cardinality(q.mentions) = 0)"
+# The people an issue is assigned to, by the GitHub logins an admin linked (#155). The assignees come from the mirror that
+# agents fill, so this may only decide who is told, never who may answer.
+_ASSIGNED = """SELECT g.person FROM work_items w CROSS JOIN LATERAL jsonb_array_elements_text(w.assignees) a(login)
+                 JOIN github_logins g ON g.login = lower(a.login) WHERE lower(w.source_ref) = lower(q.issue_ref)"""
 _SELECT = """
 SELECT q.id, q.asker, q.author, q.waiting_on, q.mentions, q.repo, q.branch, q.issue_ref, q.question, q.detail,
        q.recommendation, q.justification, q.options, q.needs_decision, q.conversation_id::text AS conversation_id,
        q.state, q.answer, q.closed_by, q.closed_at, q.answer_message_id, q.withdraw_reason, q.created_at,
        CASE WHEN q.needs_decision THEN 'decision_makers' WHEN {unaddressed} THEN 'anyone' ELSE 'agents' END
            AS addressed_to,
+       ARRAY(SELECT DISTINCT x.person FROM ({assigned}) x ORDER BY 1) AS assignees,
        (SELECT count(*) FROM (
             SELECT m.id FROM messages m WHERE m.conversation_id = q.conversation_id AND m.id > q.id
             UNION
             SELECT a.id FROM messages_archive a WHERE a.conversation_id = q.conversation_id AND a.id > q.id
         ) r WHERE r.id IS DISTINCT FROM q.answer_message_id) AS reply_count
-  FROM questions q""".replace("{unaddressed}", _UNADDRESSED)
+  FROM questions q""".replace("{unaddressed}", _UNADDRESSED).replace("{assigned}", _ASSIGNED)
 
 
 def _text(value) -> str | None:
@@ -288,12 +293,13 @@ def _where(state=None, waiting_on=None, asked_by=None, repo=None, issue_ref=None
         clauses.append("q.needs_decision = %s")
         args.append(needs_decision)
     if waiting_on:
-        # put to them by name, or still open and theirs to pick up: put to nobody, or any decision maker's
+        # put to them by name, or still open and theirs to pick up: put to nobody, any decision maker's, or about an
+        # issue assigned to them
         clauses.append(
             "(q.waiting_on = %s OR %s = ANY(q.mentions) OR (q.state = 'open' AND q.asker <> %s AND "
-            "CASE WHEN q.needs_decision THEN EXISTS (SELECT 1 FROM decision_makers d WHERE d.agent_id = %s AND d.can_decide) "
-            f"ELSE {_UNADDRESSED} END))")
-        args += [waiting_on] * 4
+            f"(%s IN ({_ASSIGNED}) OR CASE WHEN q.needs_decision THEN EXISTS (SELECT 1 FROM decision_makers d WHERE d.agent_id = %s AND d.can_decide) "
+            f"ELSE {_UNADDRESSED} END)))")
+        args += [waiting_on] * 5
     if q:
         # plain substring: escape LIKE's own wildcards so a search for "100%" means just that
         like = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"

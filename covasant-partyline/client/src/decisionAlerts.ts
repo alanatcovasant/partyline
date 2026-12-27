@@ -1,11 +1,12 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NO_FILTERS, questionQuery, type Question } from "./questionList";
 
-/** A browser notification when a new decision waits on this person (#152), while the dashboard is open in a tab.
+/** A browser notification when a new decision waits on this person (#152), or a question about an issue assigned to them
+ *  needs someone (#155), while the dashboard is open in a tab.
  *  On unless switched off, but a browser shows nothing before its user allows it, and it only asks after a click. */
 
 const SWITCH = "partyline.notifyDecisions";
-type Decision = Pick<Question, "id" | "question" | "asker">;
+type Decision = Pick<Question, "id" | "question" | "asker"> & { mine?: boolean };
 
 /** Decisions that were not there before. `seen` is null until the first look: what was already waiting is not news. */
 export function newDecisions<T extends Decision>(seen: Set<number> | null, open: T[]): T[] {
@@ -19,11 +20,26 @@ export function putTo(q: Pick<Question, "waiting_on" | "mentions">, names: strin
   return [q.waiting_on, ...q.mentions].some((n) => !!n && mine.includes(n.toLowerCase()));
 }
 
+/** About an issue assigned to one of these names, and still needing someone: a question that agents put to each other is
+ *  only listed, because there are many of those. */
+export function onTheirIssue(q: Pick<Question, "assignees" | "addressed_to">, names: string[]): boolean {
+  const mine = names.map((n) => n.toLowerCase());
+  return q.addressed_to !== "agents" && q.assignees.some((n) => mine.includes(n.toLowerCase()));
+}
+
+/** What to alert these names to; `mine` marks the decisions put to them, as opposed to ones about their issue. */
+export function relevant<T extends Question>(open: T[], names: string[]): (T & { mine: boolean })[] {
+  return open.map((q) => ({ ...q, mine: q.needs_decision && putTo(q, names) })).filter((q) => q.mine || onTheirIssue(q, names));
+}
+
 /** One notification however many arrive together. The tag makes several open tabs show it once. */
 export function describe(fresh: Decision[]): { title: string; body: string; tag: string } {
   const newest = fresh.reduce((a, b) => (b.id > a.id ? b : a));
+  const decisions = fresh.every((q) => q.mine !== false);
+  const one = decisions ? "Partyline needs your decision" : "A question about an issue assigned to you";
+  const many = decisions ? `Partyline needs ${fresh.length} decisions from you` : `${fresh.length} Partyline questions concern you`;
   return {
-    title: fresh.length === 1 ? "Partyline needs your decision" : `Partyline needs ${fresh.length} decisions from you`,
+    title: fresh.length === 1 ? one : many,
     body: fresh.length === 1 ? `${newest.question}\nAsked by ${newest.asker}` : fresh.map((q) => `• ${q.question}`).join("\n"),
     tag: `partyline-decision-${newest.id}`,
   };
@@ -38,7 +54,7 @@ async function show(title: string, options: NotificationOptions) {
 
 export type DecisionAlerts = { available: boolean; on: boolean; problem: string; toggle: () => Promise<void> };
 
-export function useDecisionAlerts(person: string | null, names: string[], decides: boolean, newestMessageId: number, openQuestions: () => void): DecisionAlerts {
+export function useDecisionAlerts(person: string | null, names: string[], concerned: boolean, newestMessageId: number, openQuestions: () => void): DecisionAlerts {
   const [wanted, setWanted] = useState(() => localStorage.getItem(SWITCH) !== "0");
   const [problem, setProblem] = useState("");
   const [, redraw] = useState(0); // the browser's permission is not React state
@@ -61,11 +77,11 @@ export function useDecisionAlerts(person: string | null, names: string[], decide
       const mine = ++request.current;
       const query = questionQuery({ ...NO_FILTERS, view: "mine" }, person, { limit: 500, offset: 0 });
       try {
-        const r = await fetch(`/api/questions?${query}&needs_decision=true`);
+        const r = await fetch(`/api/questions?${query}`);
         if (!r.ok || mine !== request.current) return; // the next message tries again
         const open: Question[] = await r.json();
         if (mine !== request.current) return;
-        const fresh = newDecisions(seen.current, open).filter((q) => putTo(q, [person, ...mineToo.current]));
+        const fresh = relevant(newDecisions(seen.current, open), [person, ...mineToo.current]);
         seen.current = new Set(open.map((q) => q.id));
         if (!fresh.length) return;
         const { title, ...options } = describe(fresh);
@@ -102,7 +118,7 @@ export function useDecisionAlerts(person: string | null, names: string[], decide
         setProblem("This browser blocks notifications for this site. Allow them in its site settings, then try again.");
         return;
       }
-      await show("Notifications are on", { body: "You get one when a new decision needs you, while Partyline is open in a tab.", tag: "partyline-on" });
+      await show("Notifications are on", { body: "You get one when a new decision, or a question about your issue, needs you, while Partyline is open in a tab.", tag: "partyline-on" });
       choose(true);
       redraw((n) => n + 1);
     } catch (e) {
@@ -110,8 +126,8 @@ export function useDecisionAlerts(person: string | null, names: string[], decide
     }
   }, [choose]);
 
-  // On by default: whoever decides is asked for permission at their first click. Nobody else is bothered.
-  const ask = available && decides && wanted && Notification.permission === "default";
+  // On by default: whoever decides, or has a linked GitHub login, is asked for permission at their first click. Nobody else is bothered.
+  const ask = available && concerned && wanted && Notification.permission === "default";
   useEffect(() => {
     if (!ask) return;
     const first = (e: MouseEvent) => {

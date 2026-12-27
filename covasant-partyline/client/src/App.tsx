@@ -1311,12 +1311,12 @@ export function App() {
     return () => clearTimeout(t);
   }, [newestMessageId]);
 
-  const { me, from, names, decides } = useSender();
+  const { me, from, names, decides, github } = useSender();
   const openQuestions = useCallback(() => {
     setView("dashboard");
     handleSelectSubTab("questions");
   }, []);
-  const alerts = useDecisionAlerts(me ?? (from.trim() || null), names, decides, newestMessageId, openQuestions);
+  const alerts = useDecisionAlerts(me ?? (from.trim() || null), names, decides || github.length > 0, newestMessageId, openQuestions);
 
   // 1s tick so "Xs ago" ages stay live between polls.
   useEffect(() => {
@@ -1440,7 +1440,7 @@ export function App() {
                   aria-pressed={alerts.on}
                   data-decision-alerts
                   onClick={() => void alerts.toggle()}
-                  title="Show a browser notification when a new decision needs you, while this page is open in a tab"
+                  title="Show a browser notification when a new decision needs you, or a question about an issue assigned to you needs someone, while this page is open in a tab"
                 >
                   {alerts.on ? "🔔 Decision alerts on" : "🔕 Decision alerts off"}
                 </button>

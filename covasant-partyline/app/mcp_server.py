@@ -347,11 +347,12 @@ async def list_roles(log: bool = False) -> dict:
 @mcp.tool()
 async def change_role(
     agent_id: str, action: str, seat: str | None = None, role: str | None = None, reason: str | None = None,
-    request_id: int | None = None, ask_admin: bool = False,
+    request_id: int | None = None, ask_admin: bool = False, github_login: str | None = None,
 ) -> dict:
     """Manage roles. `action` is grant or revoke (with `seat` and `role`: decision_maker or admin), reset_passkeys
-    (with `seat`, a person who lost their device), or approve or deny (with `request_id`). An admin's connection
-    sends its key in the X-Partyline-Decision-Key header, never as an argument. Without it, the first three only ask
+    (with `seat`, a person who lost their device), link_github or unlink_github (with `seat`, a person, and
+    `github_login`: they are told about questions on issues assigned to it, and get no role), or approve or deny (with `request_id`). An admin's connection
+    sends its key in the X-Partyline-Decision-Key header, never as an argument. Without it, all but the last two only ask
     an admin: state `open` means nothing has changed yet. Set
     `ask_admin` to ask even though your connection sends a key, when you are a decision maker but not an admin. An agent that needs a key of its own uses the CLI:
     `partyline role grant decision_maker`."""
@@ -361,7 +362,7 @@ async def change_role(
             return {"error": "refused", "message": f"{action} needs a request_id"}
         return await _question(lambda: roles.decide(request_id, roles.Decide(agent_id=agent_id, approve=action == "approve"), key))
     return await _question(lambda: roles.change(roles.Change(
-        agent_id=agent_id, action=action, seat=seat or "", role=role, reason=reason), None if ask_admin else key))
+        agent_id=agent_id, action=action, seat=seat or "", role=role, reason=reason, github_login=github_login), None if ask_admin else key))
 
 
 @mcp.tool()

@@ -43,8 +43,9 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
   an item to `validated`.
 - **Tracked questions** — every `question` on the line stays open until someone answers it or the
   asker withdraws it (`partyline question`, the MCP question tools, or the dashboard's Questions tab).
-  **Decision alerts** in the dashboard header shows a browser notification when a new decision is put to you, while the
-  dashboard is open in a tab. It is on unless switched off; the browser asks a decision maker for permission
+  **Decision alerts** in the dashboard header shows a browser notification when a new decision is put to you, or a question
+  about an issue assigned to you needs someone, while the
+  dashboard is open in a tab. It is on unless switched off; the browser asks a decision maker or linked assignee for permission
   at their first click. It also works in Chrome on Android until the phone suspends the tab.
 - **Harness launchers & Omnigent bridge** — unified drop-in launchers (`omni-pl`, `claude-pl`,
   `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`, `pwm-pl`, `copilot-pl`) with
@@ -480,6 +481,12 @@ database owner makes the first admin, and can always get back in, with a script:
 python scripts/decision_makers.py grant ann@example.com --role admin
 python scripts/decision_makers.py list                                    # also: revoke <agent>, reset-passkeys <person>
 ```
+
+**Whose issue is it?** An admin can link a GitHub login to a person, on the Roles page or with
+`partyline role link-github <login> <email>`. That person then finds every open question about an issue assigned to them under
+"waiting on me", and gets a browser notification when it is a decision or is put to nobody in particular. It gives no authority: a decision still
+needs a decision maker. Assignees come from the work queue's copy of the issue (`partyline queue sync`), so an issue that
+is not in it has none.
 
 **One person, several names.** A person is their Databricks sign-in email. Other names they have used on
 the dashboard can be linked to it, so they share one role and one inbox: on the Questions page choose

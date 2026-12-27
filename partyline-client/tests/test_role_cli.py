@@ -73,3 +73,11 @@ def test_the_bridge_sends_this_seats_key(run):
     assert bridge._role_proof() == {}
     run.path.write_text(json.dumps({"agentId": "me_1", "decisionKey": "k"}))
     assert bridge._role_proof() == {"X-Partyline-Decision-Key": "k"}
+
+
+def test_linking_a_github_login_sends_the_person_and_the_login(run):
+    for verb, action in (("link-github", "link_github"), ("unlink-github", "unlink_github")):
+        body = run(verb, "octo-cat", "ann@x.com")[3]
+        assert (body["action"], body["github_login"], body["seat"], body["role"]) == (action, "octo-cat", "ann@x.com", None)
+        assert "key_hash" not in body
+    assert "github_login" not in run("revoke", "admin", "other_1")[3]

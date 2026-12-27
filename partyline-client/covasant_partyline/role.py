@@ -47,8 +47,11 @@ def command(args):
         return cli._print(cli._request("POST", args.url, f"/api/roles/requests/{args.id}/decide",
                                        {"agent_id": agent, "approve": act == "approve"}, proof))
     seat = agent if act == "new-key" else args.seat or agent
-    body = {"agent_id": agent, "action": {"new-key": "set_key", "reset-passkeys": "reset_passkeys"}.get(act, act),
+    body = {"agent_id": agent, "action": {"new-key": "set_key", "reset-passkeys": "reset_passkeys",
+                                          "link-github": "link_github", "unlink-github": "unlink_github"}.get(act, act),
             "seat": seat, "role": getattr(args, "role", None), "reason": args.reason}
+    if act in ("link-github", "unlink-github"):
+        body["github_login"] = args.login
     config = cli._load_config()
     is_agents_own = seat == agent == (config.get("agentId") or config.get("agent_id"))
     key = path = None
@@ -77,7 +80,12 @@ def add_parser(sub):
     actions.add_parser("new-key", help="Replace this seat's own key; the new one is saved in this clone's config")
     p = actions.add_parser("reset-passkeys", help="Forget a person's passkeys, for a lost device")
     p.add_argument("seat")
-    for verb in ("grant", "revoke", "new-key", "reset-passkeys"):
+    for verb, text in (("link-github", "Say whose GitHub login this is, so they see questions about issues assigned to them"),
+                       ("unlink-github", "Undo that")):
+        p = actions.add_parser(verb, help=text)
+        p.add_argument("login")
+        p.add_argument("seat", help="The person, by sign-in email")
+    for verb in ("grant", "revoke", "new-key", "reset-passkeys", "link-github", "unlink-github"):
         actions.choices[verb].add_argument("--reason", help="Why; the admin and the log show it")
         actions.choices[verb].add_argument("--request", action="store_true", help="Ask an admin even though you have a key")
     for verb in ("approve", "deny"):
