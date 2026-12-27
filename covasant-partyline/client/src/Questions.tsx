@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import { confirmPresence, currentSession, forgetOldKeys, forgetSession, PROOF_HEADER, type Passkey } from "./passkey";
+import { confirmPresence, currentSession, forgetOldKeys, forgetSession, provenFetch, type Passkey } from "./passkey";
 import { QuestionCard } from "./QuestionCard";
 import {
   matching, NO_FILTERS, NO_QUESTIONS, parseOptions, questionQuery,
@@ -21,7 +21,7 @@ async function get<T>(url: string): Promise<T> {
 
 /** Questions on the line: what is still waiting for an answer, and what was decided. */
 export function Questions({ agents, newestMessageId }: { agents: string[]; newestMessageId: number }) {
-  const { from, setFrom, me, names, setNames, passkeys, setPasskeys, register } = useSender();
+  const { from, setFrom, me, names, setNames, passkeys, setPasskeys, admin, register } = useSender();
   const [filters, setFilters] = useState<QuestionFilters>(NO_FILTERS);
   const [page, setPage] = useState(0);
   const [items, setItems] = useState<Question[]>([]);
@@ -81,19 +81,12 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
     setPage(0);
   }
 
-  /** Send something only this decision maker may do, asking for their passkey when there is no session yet. */
+  /** Someone with a role proves it is them; anyone else just sends. */
   async function proven(url: string, init: RequestInit): Promise<Response> {
-    if (!isDecider || !me || name !== me) return fetch(url, init);
-    const attempt = (proof: string) => fetch(url, { ...init, headers: { ...init.headers, [PROOF_HEADER]: proof } });
-    const kept = currentSession(me);
-    if (kept) {
-      const r = await attempt(kept);
-      if (r.status !== 403) return r;
-      forgetSession(me); // ended on the server, for example because a passkey was removed
-    }
-    const session = await confirmPresence(me);
-    void loadPerson();
-    return attempt(session);
+    if (!(isDecider || admin) || !me || name !== me) return fetch(url, init);
+    const r = await provenFetch(me, url, init);
+    if (!passkeys.length) void loadPerson(); // the first answer set one up
+    return r;
   }
 
   async function loadPerson() {
@@ -247,7 +240,7 @@ export function Questions({ agents, newestMessageId }: { agents: string[]; newes
         </div>
       )}
 
-      {me && name === me && isDecider && passkeys.length > 0 && (
+      {me && name === me && passkeys.length > 0 && (
         <div className="question-meta">
           <span>Your passkeys:</span>
           {passkeys.map((k) => (

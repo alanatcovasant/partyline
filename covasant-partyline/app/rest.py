@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import deciders, events, handoff, passkeys, people, progress, questions, sprint, standup, vq, workq
+from . import deciders, events, handoff, passkeys, people, progress, roles, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -806,6 +806,28 @@ async def answer_question(question_id: int, body: questions.Answer, request: Req
 @router.get("/decision-makers")
 async def list_decision_makers() -> list[str]:
     return await run_in_threadpool(deciders.list_names)
+
+
+@router.get("/roles")
+async def get_roles() -> dict:
+    """Who has which role, and the requests that wait for an admin."""
+    return await run_in_threadpool(roles.overview)
+
+
+@router.get("/roles/log")
+async def get_role_log(limit: int = Query(50, ge=1, le=500)) -> list[dict]:
+    return await run_in_threadpool(roles.log, limit)
+
+
+@router.post("/roles/changes")
+async def change_role(body: roles.Change, request: Request) -> dict:
+    """An admin with proof makes the change (state `approved`); anyone else asks for it (state `open`)."""
+    return await run_in_threadpool(_question_call, roles.change, body, request.headers.get(deciders.HEADER))
+
+
+@router.post("/roles/requests/{request_id}/decide")
+async def decide_role_request(request_id: int, body: roles.Decide, request: Request) -> dict:
+    return await run_in_threadpool(_question_call, roles.decide, request_id, body, request.headers.get(deciders.HEADER))
 
 
 @router.post("/questions/{question_id}/withdraw")

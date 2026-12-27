@@ -72,6 +72,7 @@ full runbook):
 - `partyline vq enqueue|next|run|record|retire` — evidence-bound deployed-validation queue.
 - `partyline question ask|list|show|answer|withdraw` — tracked multiple-choice questions. Ask with
   `--option` (2 to 6), `--detail`, `--recommend` and `--because`, plus `--decision` if it needs authority;
+  `partyline role list` shows who may decide, and `role grant` asks an admin;
   `question list --mine` shows what is waiting on you. Only `question answer <id> --choose N` closes one: a
   reply does not.
 - `partyline standup [--all] [--markdown]` — per-person shipped / in-flight / blocked rollup.

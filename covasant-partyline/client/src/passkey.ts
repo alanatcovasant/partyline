@@ -81,3 +81,15 @@ export async function confirmPresence(person: string, add = false): Promise<stri
   localStorage.setItem(slot(person), JSON.stringify(session));
   return session.session;
 }
+
+/** Send something only this person may do, asking for their passkey when there is no session yet. */
+export async function provenFetch(person: string, url: string, init: RequestInit): Promise<Response> {
+  const attempt = (proof: string) => fetch(url, { ...init, headers: { ...init.headers, [PROOF_HEADER]: proof } });
+  const kept = currentSession(person);
+  if (kept) {
+    const r = await attempt(kept);
+    if (r.status !== 403) return r;
+    forgetSession(person); // ended on the server, for example because a passkey was removed
+  }
+  return attempt(await confirmPresence(person));
+}
