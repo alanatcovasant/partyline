@@ -10,6 +10,7 @@ import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
 import { Questions } from "./Questions";
 import { Roles } from "./Roles";
+import { useDecisionAlerts } from "./decisionAlerts";
 import { age, NO_QUESTIONS, type QuestionCounts } from "./questionList";
 import { explainPostFailure, useSender } from "./sender";
 import { SprintLedger } from "./SprintLedger";
@@ -1310,6 +1311,13 @@ export function App() {
     return () => clearTimeout(t);
   }, [newestMessageId]);
 
+  const { me, from, names } = useSender();
+  const openQuestions = useCallback(() => {
+    setView("dashboard");
+    handleSelectSubTab("questions");
+  }, []);
+  const alerts = useDecisionAlerts(me ?? (from.trim() || null), names, newestMessageId, openQuestions);
+
   // 1s tick so "Xs ago" ages stay live between polls.
   useEffect(() => {
     const t = setInterval(() => setNowMs(Date.now()), 1000);
@@ -1319,7 +1327,10 @@ export function App() {
   // Live push via SSE; on each notification pull the new rows.
   useEffect(() => {
     const es = new EventSource("/api/stream");
-    es.onopen = () => setConnected(true);
+    es.onopen = () => {
+      setConnected(true);
+      pullNew(); // whatever was posted while the stream was down
+    };
     es.onerror = () => {
       setConnected(false);
       setSseReconnects((n) => n + 1);
@@ -1422,6 +1433,18 @@ export function App() {
               )}
               <span className={connected ? "dot on" : "dot off"} />
               <span className="muted">{connected ? "live" : "disconnected"}</span>
+              {alerts.available && (
+                <button
+                  type="button"
+                  className="btn-tiny"
+                  aria-pressed={alerts.on}
+                  onClick={() => void alerts.toggle()}
+                  title="Show a browser notification when a new decision needs you, while this page is open in a tab"
+                >
+                  {alerts.on ? "🔔 Decision alerts on" : "🔕 Decision alerts off"}
+                </button>
+              )}
+              {alerts.problem && <span role="alert" className="compose-error">{alerts.problem}</span>}
               <label className="poll-select muted" title="How often the dashboard refreshes metrics/agents from the database. Messages still arrive live via SSE regardless. A slower interval (or Off) lowers database load.">
                 refresh:{" "}
                 <select
