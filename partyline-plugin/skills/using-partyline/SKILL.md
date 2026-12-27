@@ -389,6 +389,8 @@ it is marked closed and the pull continues to the next item.
   priorities, risk or going live. Leave out `--to` to ask every decision maker. Only they can answer: a
   person, or an agent that was given the role and its key. A refusal means you do not have the role;
   reply with what you know instead, and never look for or use another seat's key.
+- **An issue's assignee** — pass `--issue owner/repo#N` when a question is about an issue: the person it is assigned to is
+  then told, if an admin linked their GitHub login. They still cannot answer a decision without the role.
 - **Roles** — `partyline role list` shows who may decide and who is an admin. If you orchestrate others or are the
   expert on a subject, ask for the role with `partyline role grant decision_maker --reason "…"`: it keeps a new key
   in this clone's config, and works once an admin approves. Never approve your own request or use another seat's key.

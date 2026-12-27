@@ -299,6 +299,7 @@ CREATE TABLE IF NOT EXISTS work_items (
     synced_at      TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 CREATE INDEX IF NOT EXISTS work_items_queue ON work_items(repo, gh_state, band, points, gh_created_at);
+CREATE INDEX IF NOT EXISTS work_items_ref_lower ON work_items(lower(source_ref));
 
 CREATE TABLE IF NOT EXISTS agents (
     agent_id       TEXT PRIMARY KEY,
@@ -424,7 +425,17 @@ CREATE TABLE IF NOT EXISTS role_changes (
     requested_at TIMESTAMPTZ NOT NULL DEFAULT now(),
     state        TEXT        NOT NULL CHECK (state IN ('open', 'approved', 'denied', 'replaced')),
     decided_by   TEXT,
-    decided_at   TIMESTAMPTZ
+    decided_at   TIMESTAMPTZ,
+    github_login TEXT
+);
+
+-- Whose GitHub account a login is (#155), so an issue's assignee sees the questions about it. Only an admin links
+-- one, and it gives no role. Logins are stored in lower case. See app/roles.py.
+CREATE TABLE IF NOT EXISTS github_logins (
+    login     TEXT        PRIMARY KEY,
+    person    TEXT        NOT NULL,
+    linked_by TEXT        NOT NULL,
+    linked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
@@ -602,6 +613,8 @@ _REPLICA_IDENTITY = [
 # backfill, CREATE INDEX IF NOT EXISTS). Fresh DBs get conversation_id from the CREATE
 # above; these bring already-provisioned DBs up to date. See docs/adr/2026-07-11-*.
 _MIGRATIONS = [
+    # Linking a GitHub login is requested and logged like a role change (#155).
+    "ALTER TABLE role_changes ADD COLUMN IF NOT EXISTS github_login TEXT",
     # Admins next to decision makers (#142).
     "ALTER TABLE decision_makers ADD COLUMN IF NOT EXISTS can_decide BOOLEAN NOT NULL DEFAULT true",
     "ALTER TABLE decision_makers ADD COLUMN IF NOT EXISTS is_admin BOOLEAN NOT NULL DEFAULT false",

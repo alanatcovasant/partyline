@@ -10,9 +10,9 @@ Opens the real dashboard in headless Chromium, signed in as the temporary decisi
 answer to "who am I" is replaced, everything else is the live app. It reads the notifications the browser really holds.
 Positive: alerts are on by default; a decision maker is asked for permission at their first click, once; switching
 on shows a confirmation; a new decision gives one notification with the question and the asker;
-the click opens the Questions tab.
+the click opens the Questions tab; the assignee of an issue is told about a decision on it (#155).
 Negative: nothing for a decision that was already waiting, an ordinary question, a decision for someone else, a second
-message after the decision, or once switched off;
+message after the decision, or once switched off; nothing to an assignee for agents asking each other;
 nobody but a decision maker is asked for permission; a browser that blocks notifications says so and stays off.
 Prints PASS/FAIL per case and exits non-zero on any failure. The questions are addressed to `zz_` decision makers by
 name, so real people are not notified. Roles and questions are removed; the `zz_` seats stay registered.
@@ -37,7 +37,8 @@ LOCAL = URL.startswith(("http://localhost", "http://127."))
 if LOCAL and not os.getenv("PARTYLINE_PG_CONNINFO"):
     sys.exit("a local app needs PARTYLINE_PG_CONNINFO, or the role would be granted in the deployed database")
 REPO = "zz/notify-validate"
-BOSS, OTHER, AGENT = SEATS = ["zz_notify_boss", "zz_notify_other", "zz_notify_agent"]
+BOSS, OTHER, AGENT, ASSIGNEE = SEATS = ["zz_notify_boss", "zz_notify_other", "zz_notify_agent", "zz_notify_assignee"]
+LOGIN = "zz-notify-assignee"
 failed = 0
 
 
@@ -87,7 +88,7 @@ import decision_makers  # noqa: E402
 from app import deciders  # noqa: E402
 
 SWITCH = "button:has-text('Decision alerts')"
-HELD = """async () => (await (await navigator.serviceWorker.ready).getNotifications())
+HELD = """async () => ((await (await navigator.serviceWorker.getRegistration())?.getNotifications()) ?? [])
           .map((n) => ({title: n.title, body: n.body, tag: n.tag}))"""
 purge = "/api/questions?" + urllib.parse.urlencode({"repo": REPO})
 
@@ -98,7 +99,7 @@ Object.defineProperty(Notification, "permission", {get: () => answer});
 Notification.requestPermission = async () => { window.asked++; return (answer = "denied"); };"""
 
 
-def dashboard(browser, permissions, decides=True, script=None):
+def dashboard(browser, permissions, decides=True, script=None, person=BOSS, github=()):
     context = browser.new_context(permissions=permissions)
     if script:
         context.add_init_script(script)
@@ -106,7 +107,8 @@ def dashboard(browser, permissions, decides=True, script=None):
     def signed_in(route):
         headers = {**route.request.headers, **AUTH}
         if urllib.parse.urlsplit(route.request.url).path == "/api/people/me":
-            return route.fulfill(json={"person": BOSS, "names": [], "decision_maker": decides, "admin": False, "passkeys": []})
+            return route.fulfill(json={"person": person, "names": [], "decision_maker": decides, "admin": False,
+                                       "passkeys": [], "github": list(github)})
         return route.continue_(headers=headers)
 
     context.route(URL + "/**", signed_in)  # the token goes to this app only
@@ -191,6 +193,22 @@ try:
         page.wait_for_timeout(4000)
         check("NEG: nothing once switched off", decisions(page) == [], str(decisions(page)))
 
+        # Someone without a role, whose GitHub login is assigned to an issue (#155).
+        call("POST", "/api/queue/sync", {"agent_id": AGENT, "repo": REPO, "viewer": "validate", "issues": [
+            {"number": 1, "title": "validate", "assignees": [LOGIN]}]})
+        conn.execute("INSERT INTO github_logins (login, person, linked_by) VALUES (%s, %s, 'validate')", (LOGIN, ASSIGNEE))
+        theirs = dashboard(browser, ["notifications"], False, person=ASSIGNEE, github=[LOGIN])
+        theirs.wait_for_selector(SWITCH + "[aria-pressed=true]", timeout=30000)
+        theirs.wait_for_timeout(3000)
+        ask("validator: between agents?", recipient=OTHER, needs_decision=False, issue_ref=f"{REPO}#1")
+        ask("validator: about another issue?", recipient=OTHER, issue_ref=f"{REPO}#2")
+        theirs.wait_for_timeout(4000)
+        check("NEG: an assignee gets nothing for agents asking each other, or for another issue", decisions(theirs) == [], str(decisions(theirs)))
+        about = ask("validator: about your issue?", recipient=OTHER, issue_ref=f"{REPO}#1")
+        got = wait_for(theirs, 1)
+        check("POS: an assignee is told about a decision on their issue",
+              [(n["title"], n["tag"]) for n in got] == [("A question about an issue assigned to you", f"partyline-decision-{about}")], str(got))
+
         blocked = dashboard(browser, [])
         blocked.wait_for_selector(SWITCH, timeout=20000)
         blocked.click(SWITCH)
@@ -210,7 +228,11 @@ try:
             count = new_here.evaluate("window.asked")
             check(name, (before, count) == (0, int(decides)), f"before the click {before}, after two clicks {count}")
         browser.close()
+except Exception as exc:  # a crash is a failure, and must not end in RESULT: PASS
+    check("the run finished", False, f"{type(exc).__name__}: {str(exc)[:300]}")
 finally:
+    conn.execute("DELETE FROM github_logins WHERE login = %s", (LOGIN,))
+    call("DELETE", "/api/queue?" + urllib.parse.urlencode({"repo": REPO}))
     for seat in (BOSS, OTHER):
         deciders.revoke(conn, seat)
     conn.close()

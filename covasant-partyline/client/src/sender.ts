@@ -40,6 +40,7 @@ export function useSender() {
   const [passkeys, setPasskeys] = useState<Passkey[]>([]);
   const [admin, setAdmin] = useState(false);
   const [decides, setDecides] = useState(false);
+  const [github, setGithub] = useState<string[]>([]);
 
   // Prefill "from" with the workspace-SSO user's email (Databricks Apps forwards it; see
   // GET /api/people/me), which is who they are on the line. A remembered or typed value wins,
@@ -54,6 +55,7 @@ export function useSender() {
         setPasskeys(person.passkeys);
         setAdmin(person.admin);
         setDecides(person.decision_maker);
+        setGithub(person.github ?? []);
         setFrom((current) => samePerson(current, person.person, [...person.names, who?.user_name ?? ""]));
       })
       .catch(() => {}); // best-effort: identity prefill never blocks composing
@@ -79,5 +81,5 @@ export function useSender() {
     }).catch(() => {});
   }, [from]);
 
-  return { from, setFrom, me, names, setNames, passkeys, setPasskeys, admin, decides, register };
+  return { from, setFrom, me, names, setNames, passkeys, setPasskeys, admin, decides, github, register };
 }

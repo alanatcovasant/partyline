@@ -5,17 +5,20 @@ import { explainPostFailure, useSender } from "./sender";
 type Role = "decision_maker" | "admin";
 type Holder = { agent_id: string; roles: Role[]; granted_by: string; granted_at: string; has_key: boolean; person: boolean; passkeys: number };
 type RoleChange = {
-  id: number; action: "grant" | "revoke" | "set_key" | "reset_passkeys"; role: Role | null; seat: string; reason: string | null;
-  requested_by: string; requested_at: string; state: string; decided_by: string | null; decided_at: string | null; with_key: boolean;
+  id: number; action: "grant" | "revoke" | "set_key" | "reset_passkeys" | "link_github" | "unlink_github"; role: Role | null; seat: string; reason: string | null;
+  requested_by: string; requested_at: string; state: string; decided_by: string | null; decided_at: string | null; with_key: boolean; github_login?: string | null;
 };
+type GithubLogin = { login: string; person: string; linked_by: string; linked_at: string };
 
 const ROLE: Record<Role, string> = { decision_maker: "Decision maker", admin: "Admin" };
 const when = (iso?: string | null) => (iso ? new Date(iso).toLocaleString() : "");
 
-export function describe(c: Pick<RoleChange, "action" | "role" | "seat">): string {
+export function describe(c: Pick<RoleChange, "action" | "role" | "seat" | "github_login">): string {
   const role = c.role ? ROLE[c.role].toLowerCase() : "";
   if (c.action === "grant") return `Make ${c.seat} ${c.role === "admin" ? "an" : "a"} ${role}`;
   if (c.action === "revoke") return `Take the role ${role} from ${c.seat}`;
+  if (c.action === "link_github") return `Link the GitHub login ${c.github_login} to ${c.seat}`;
+  if (c.action === "unlink_github") return `Unlink the GitHub login ${c.github_login} from ${c.seat}`;
   return c.action === "set_key" ? `Replace the key of ${c.seat}` : `Forget the passkeys of ${c.seat}`;
 }
 
@@ -29,6 +32,8 @@ export function proofOf(h: Pick<Holder, "person" | "passkeys" | "has_key">): str
 export function Roles({ agents, newestMessageId }: { agents: string[]; newestMessageId: number }) {
   const { from, me, admin, register } = useSender();
   const [holders, setHolders] = useState<Holder[]>([]);
+  const [github, setGithub] = useState<GithubLogin[]>([]);
+  const [account, setAccount] = useState({ login: "", person: "" });
   const [requests, setRequests] = useState<RoleChange[]>([]);
   const [log, setLog] = useState<RoleChange[]>([]);
   const [form, setForm] = useState<{ seat: string; role: Role; reason: string }>({ seat: "", role: "decision_maker", reason: "" });
@@ -44,6 +49,7 @@ export function Roles({ agents, newestMessageId }: { agents: string[]; newestMes
         return r.json();
       }));
       setHolders(now.holders);
+      setGithub(now.github);
       setRequests(now.requests);
       setLog(past);
     } catch (e) {
@@ -87,7 +93,13 @@ export function Roles({ agents, newestMessageId }: { agents: string[]; newestMes
       setForm({ ...form, seat: "", reason: "" });
   }
 
-  function confirmed(c: { action: "revoke" | "reset_passkeys"; seat: string; role?: Role }) {
+  async function linkGithub(e: React.FormEvent) {
+    e.preventDefault();
+    const [github_login, seat] = [account.login.trim(), account.person.trim()];
+    if (await change({ action: "link_github", seat, github_login }, `Linked ${github_login} to ${seat}.`)) setAccount({ login: "", person: "" });
+  }
+
+  function confirmed(c: { action: "revoke" | "reset_passkeys" | "unlink_github"; seat: string; role?: Role; github_login?: string }) {
     const text = describe({ ...c, role: c.role ?? null });
     if (window.confirm(`${text}?`)) void change(c, `Done: ${text}.`);
   }
@@ -155,6 +167,21 @@ export function Roles({ agents, newestMessageId }: { agents: string[]; newestMes
         <label>Reason <input value={form.reason} onChange={(e) => setForm({ ...form, reason: e.target.value })} maxLength={1000} /></label>
         <button type="submit" className="btn-primary" disabled={busy || !name || !form.seat.trim()}>{admin ? "Give the role" : "Ask an admin"}</button>
         <datalist id="role-seats">{agents.map((a) => <option key={a} value={a} />)}</datalist>
+      </form>
+
+      <h3>GitHub accounts</h3>
+      <p className="muted">A linked person sees agents' questions about the issues assigned to them. It gives them no role.</p>
+      {github.map((g) => (
+        <p key={g.login}>
+          <b>{g.login}</b> is {g.person} <span className="muted">linked by {g.linked_by}, {when(g.linked_at)}</span>{" "}
+          <button type="button" className="btn-tiny" disabled={busy || !name} aria-label={`Unlink ${g.login}`}
+                  onClick={() => confirmed({ action: "unlink_github", seat: g.person, github_login: g.login })}>Unlink</button>
+        </p>
+      ))}
+      <form className="question-form" onSubmit={linkGithub}>
+        <label>GitHub login <input value={account.login} onChange={(e) => setAccount({ ...account, login: e.target.value })} required /></label>
+        <label>Person <input value={account.person} onChange={(e) => setAccount({ ...account, person: e.target.value })} required list="role-seats" placeholder="Their sign-in email" /></label>
+        <button type="submit" className="btn-primary" disabled={busy || !name || !account.login.trim() || !account.person.trim()}>{admin ? "Link" : "Ask an admin"}</button>
       </form>
 
       {log.length > 0 && <h3>Changes</h3>}

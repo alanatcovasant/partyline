@@ -14,6 +14,8 @@ export type Question = {
   options: string[];
   needs_decision: boolean;
   addressed_to: "agents" | "decision_makers" | "anyone";
+  /** People the issue is assigned to; being one gives no authority to answer. */
+  assignees: string[];
   conversation_id: string;
   state: QuestionState;
   answer?: string | null;

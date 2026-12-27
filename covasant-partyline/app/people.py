@@ -47,11 +47,13 @@ def me(person: str | None) -> dict:
     from . import db, deciders, passkeys
 
     if not person:
-        return {"person": None, "names": [], "decision_maker": False, "admin": False, "passkeys": []}
+        return {"person": None, "names": [], "decision_maker": False, "admin": False, "passkeys": [], "github": []}
     with db.get_pool().connection() as conn:
         return {"person": person, "names": names_of(conn, person)[1:], "decision_maker": person in deciders.names(conn),
                 "admin": person in deciders.admins(conn),
-                "passkeys": passkeys.listed(conn, person)}
+                "passkeys": passkeys.listed(conn, person),
+                "github": [r["login"] for r in conn.execute(
+                    "SELECT login FROM github_logins WHERE person = %s ORDER BY login", (person,)).fetchall()]}
 
 
 def _signed_in(person: str | None) -> str:
@@ -91,6 +93,7 @@ def link(person: str | None, name: str, key: str | None = None) -> dict:
         elif holder == name:
             conn.execute("UPDATE decision_makers SET agent_id = %s WHERE agent_id = %s", (person, name))
         conn.execute("INSERT INTO person_names (name, person) VALUES (%s, %s) ON CONFLICT (name) DO NOTHING", (name, person))
+        conn.execute("UPDATE github_logins SET person = %s WHERE person = %s", (person, name))
         conn.execute("""UPDATE questions SET asker = CASE WHEN asker = %(n)s THEN %(p)s ELSE asker END,
                                waiting_on = CASE WHEN waiting_on = %(n)s THEN %(p)s ELSE waiting_on END,
                                mentions = array_replace(mentions, %(n)s, %(p)s)
