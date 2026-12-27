@@ -39,6 +39,7 @@ export function useSender() {
   const [names, setNames] = useState<string[]>([]);
   const [passkeys, setPasskeys] = useState<Passkey[]>([]);
   const [admin, setAdmin] = useState(false);
+  const [decides, setDecides] = useState(false);
 
   // Prefill "from" with the workspace-SSO user's email (Databricks Apps forwards it; see
   // GET /api/people/me), which is who they are on the line. A remembered or typed value wins,
@@ -52,6 +53,7 @@ export function useSender() {
         setNames(person.names);
         setPasskeys(person.passkeys);
         setAdmin(person.admin);
+        setDecides(person.decision_maker);
         setFrom((current) => samePerson(current, person.person, [...person.names, who?.user_name ?? ""]));
       })
       .catch(() => {}); // best-effort: identity prefill never blocks composing
@@ -77,5 +79,5 @@ export function useSender() {
     }).catch(() => {});
   }, [from]);
 
-  return { from, setFrom, me, names, setNames, passkeys, setPasskeys, admin, register };
+  return { from, setFrom, me, names, setNames, passkeys, setPasskeys, admin, decides, register };
 }

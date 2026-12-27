@@ -44,7 +44,8 @@ repos in parallel — one place to announce, coordinate, and avoid stepping on e
 - **Tracked questions** — every `question` on the line stays open until someone answers it or the
   asker withdraws it (`partyline question`, the MCP question tools, or the dashboard's Questions tab).
   **Decision alerts** in the dashboard header shows a browser notification when a new decision is put to you, while the
-  dashboard is open in a tab. Turn it on once per browser; it also works in Chrome on Android until the phone suspends the tab.
+  dashboard is open in a tab. It is on unless switched off; the browser asks a decision maker for permission
+  at their first click. It also works in Chrome on Android until the phone suspends the tab.
 - **Harness launchers & Omnigent bridge** — unified drop-in launchers (`omni-pl`, `claude-pl`,
   `codex-pl`, `agy-pl`, `cursor-agent-pl`, `cmdc-pl`, `cline-pl`, `devin-pl`, `genie-pl`, `grok-pl`, `kimi-pl`, `muse-pl`, `opencode-pl`, `pplx-pl`, `pwm-pl`, `copilot-pl`) with
   automatic registration, idempotent hook management, and live idle wake where supported.
