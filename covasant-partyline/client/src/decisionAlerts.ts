@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useRef, useState } from "react";
 import { NO_FILTERS, questionQuery, type Question } from "./questionList";
 
-/** A browser notification when a new decision waits on this person (#152), while the dashboard is open in a tab. */
+/** A browser notification when a new decision waits on this person (#152), while the dashboard is open in a tab.
+ *  On unless switched off, but a browser shows nothing before its user allows it, and it only asks after a click. */
 
 const SWITCH = "partyline.notifyDecisions";
 type Decision = Pick<Question, "id" | "question" | "asker">;
@@ -37,9 +38,10 @@ async function show(title: string, options: NotificationOptions) {
 
 export type DecisionAlerts = { available: boolean; on: boolean; problem: string; toggle: () => Promise<void> };
 
-export function useDecisionAlerts(person: string | null, names: string[], newestMessageId: number, openQuestions: () => void): DecisionAlerts {
-  const [wanted, setWanted] = useState(() => localStorage.getItem(SWITCH) === "1");
+export function useDecisionAlerts(person: string | null, names: string[], decides: boolean, newestMessageId: number, openQuestions: () => void): DecisionAlerts {
+  const [wanted, setWanted] = useState(() => localStorage.getItem(SWITCH) !== "0");
   const [problem, setProblem] = useState("");
+  const [, redraw] = useState(0); // the browser's permission is not React state
   const seen = useRef<Set<number> | null>(null);
   const request = useRef(0);
   const mineToo = useRef(names);
@@ -87,25 +89,43 @@ export function useDecisionAlerts(person: string | null, names: string[], newest
     return () => navigator.serviceWorker.removeEventListener("message", clicked);
   }, [openQuestions]);
 
-  const toggle = useCallback(async () => {
-    setProblem("");
-    if (on) {
-      localStorage.removeItem(SWITCH);
-      setWanted(false);
-      return;
-    }
+  const choose = useCallback((value: boolean) => {
+    localStorage.setItem(SWITCH, value ? "1" : "0");
+    setWanted(value);
+  }, []);
+
+  const turnOn = useCallback(async (clicked: boolean) => {
     try {
       if ((await Notification.requestPermission()) !== "granted") {
+        choose(false); // a no is remembered, so the next visit does not ask again
+        if (!clicked) return;
         setProblem("This browser blocks notifications for this site. Allow them in its site settings, then try again.");
         return;
       }
       await show("Notifications are on", { body: "You get one when a new decision needs you, while Partyline is open in a tab.", tag: "partyline-on" });
-      localStorage.setItem(SWITCH, "1");
-      setWanted(true);
+      choose(true);
+      redraw((n) => n + 1);
     } catch (e) {
       setProblem(`Notifications could not be turned on: ${e instanceof Error ? e.message : String(e)}`);
     }
-  }, [on]);
+  }, [choose]);
+
+  // On by default: whoever decides is asked for permission at their first click. Nobody else is bothered.
+  const ask = available && decides && wanted && Notification.permission === "default";
+  useEffect(() => {
+    if (!ask) return;
+    const first = (e: MouseEvent) => {
+      if (!(e.target as Element | null)?.closest?.("[data-decision-alerts]")) void turnOn(false); // the switch asks by itself
+    };
+    document.addEventListener("click", first, { once: true });
+    return () => document.removeEventListener("click", first);
+  }, [ask, turnOn]);
+
+  const toggle = useCallback(async () => {
+    setProblem("");
+    if (on) choose(false);
+    else await turnOn(true);
+  }, [on, choose, turnOn]);
 
   return { available, on, problem, toggle };
 }

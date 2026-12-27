@@ -8,10 +8,12 @@ Takes under a minute.
 
 Opens the real dashboard in headless Chromium, signed in as the temporary decision maker `zz_notify_boss`: only the
 answer to "who am I" is replaced, everything else is the live app. It reads the notifications the browser really holds.
-Positive: switching on shows a confirmation; a new decision gives one notification with the question and the asker;
+Positive: alerts are on by default; a decision maker is asked for permission at their first click, once; switching
+on shows a confirmation; a new decision gives one notification with the question and the asker;
 the click opens the Questions tab.
 Negative: nothing for a decision that was already waiting, an ordinary question, a decision for someone else, a second
-message after the decision, or once switched off; a browser that blocks notifications says so and stays off.
+message after the decision, or once switched off;
+nobody but a decision maker is asked for permission; a browser that blocks notifications says so and stays off.
 Prints PASS/FAIL per case and exits non-zero on any failure. The questions are addressed to `zz_` decision makers by
 name, so real people are not notified. Roles and questions are removed; the `zz_` seats stay registered.
 """
@@ -90,13 +92,21 @@ HELD = """async () => (await (await navigator.serviceWorker.ready).getNotificati
 purge = "/api/questions?" + urllib.parse.urlencode({"repo": REPO})
 
 
-def dashboard(browser, permissions):
+# A browser whose user has not chosen yet: headless Chromium cannot show the question, so count it and answer no.
+UNDECIDED = """window.asked = 0; let answer = "default";
+Object.defineProperty(Notification, "permission", {get: () => answer});
+Notification.requestPermission = async () => { window.asked++; return (answer = "denied"); };"""
+
+
+def dashboard(browser, permissions, decides=True, script=None):
     context = browser.new_context(permissions=permissions)
+    if script:
+        context.add_init_script(script)
 
     def signed_in(route):
         headers = {**route.request.headers, **AUTH}
         if urllib.parse.urlsplit(route.request.url).path == "/api/people/me":
-            return route.fulfill(json={"person": BOSS, "names": [], "decision_maker": True, "admin": False, "passkeys": []})
+            return route.fulfill(json={"person": BOSS, "names": [], "decision_maker": decides, "admin": False, "passkeys": []})
         return route.continue_(headers=headers)
 
     context.route(URL + "/**", signed_in)  # the token goes to this app only
@@ -137,7 +147,12 @@ try:
         except Exception:
             check("the dashboard has the switch for decision alerts", False, "the page loaded without it, so it is not deployed")
             raise SystemExit(1)
-        check("the dashboard has the switch, off at first", page.get_attribute(SWITCH, "aria-pressed") == "false")
+        check("POS: alerts are on by default", page.get_attribute(SWITCH, "aria-pressed") == "true")
+        page.click(SWITCH)
+        page.wait_for_selector(SWITCH + "[aria-pressed=false]")
+        page.reload()
+        page.wait_for_selector(SWITCH, timeout=30000)
+        check("NEG: switched off stays off after a reload", page.get_attribute(SWITCH, "aria-pressed") == "false")
         page.click(SWITCH)
         page.wait_for_selector(SWITCH + "[aria-pressed=true]", timeout=15000)
         check("POS: switching on shows a confirmation", [n["tag"] for n in page.evaluate(HELD)] == ["partyline-on"])
@@ -183,6 +198,17 @@ try:
         check("NEG: a browser that blocks notifications says so and stays off",
               "blocks notifications" in blocked.inner_text("header [role=alert]")
               and blocked.get_attribute(SWITCH, "aria-pressed") == "false")
+
+        for decides, name in ((True, "POS: a decision maker is asked for permission at the first click, and only once"),
+                              (False, "NEG: nobody else is asked")):
+            new_here = dashboard(browser, [], decides, UNDECIDED)
+            new_here.wait_for_selector(SWITCH, timeout=30000)
+            before = new_here.evaluate("window.asked")
+            for tab in ("Questions", "Sprint Ledger"):
+                new_here.click(f".sub-tabs button:has-text('{tab}')")
+                new_here.wait_for_timeout(500)
+            count = new_here.evaluate("window.asked")
+            check(name, (before, count) == (0, int(decides)), f"before the click {before}, after two clicks {count}")
         browser.close()
 finally:
     for seat in (BOSS, OTHER):
