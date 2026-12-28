@@ -129,6 +129,8 @@ async def test_on_any_other_host_a_forged_email_is_ignored(client, monkeypatch, 
     forged = {"X-Forwarded-Email": "boss@x.com", "X-Forwarded-Preferred-Username": "Boss"}
     assert (await client.get("/api/people/me", headers=forged)).json()["person"] is None
     assert (await client.get("/api/whoami", headers=forged)).json() == {"user_name": None, "email": None}
+    everyone = (await client.get("/api/agents", params={"include_stale": True})).json()
+    assert "boss@x.com" not in [a["agent_id"] for a in everyone]
     r = await client.post("/api/people/me/names", json={"name": "anything"}, headers=forged)
     assert r.status_code == 403 and "verified sign-in" in r.text
 
@@ -146,3 +148,22 @@ async def test_linking_the_same_name_again_keeps_the_role(p):
     key = _grant(p.email)
     await p.link(key=key)
     assert (await p.link(key=key))["decision_maker"] is True
+
+
+@pytest.mark.anyio
+async def test_opening_the_dashboard_registers_the_person_once_and_without_a_role(p):
+    from app import db
+
+    def row():
+        with db.get_pool().connection() as conn:
+            return conn.execute("SELECT * FROM agents WHERE agent_id = %s", (p.email,)).fetchone()
+
+    assert row() is None
+    signed_in = {"X-Forwarded-Email": p.email.upper()}
+    me = (await p.client.get("/api/people/me", headers=signed_in)).json()
+    assert (me["person"], me["decision_maker"], me["admin"]) == (p.email, False, False)
+    first = row()
+    assert (first["owner"], first["repo"]) == (p.email, "dashboard")
+    await p.client.get("/api/people/me", headers=signed_in)
+    assert row() == first
+    assert p.email not in (await p.client.get("/api/decision-makers")).json()

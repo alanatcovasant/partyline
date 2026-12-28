@@ -43,12 +43,27 @@ def names_of(conn, agent_id: str) -> list[str]:
         "SELECT name FROM person_names WHERE person = %s ORDER BY name", (person,)).fetchall())]
 
 
+def _register(conn, person: str) -> None:
+    """Make a signed-in person known on the line, so an admin can give them a role. Someone already known stays as they are."""
+    conn.execute("""INSERT INTO agents (agent_id, owner, repo, display_name) VALUES (%s, %s, %s, %s)
+                    ON CONFLICT (agent_id) DO NOTHING""", (person, person, HUMAN_REPO, f"{person} (human, via dashboard)"))
+
+
+def as_registered(conn, typed: str) -> str:
+    """A person's email as it is registered, which is in lower case, however it was typed. Anything else is returned as it is."""
+    row = conn.execute("""SELECT agent_id FROM agents WHERE agent_id = %s OR (agent_id = lower(%s) AND repo = %s)
+                           ORDER BY agent_id = %s DESC LIMIT 1""", (typed, typed, HUMAN_REPO, typed)).fetchone() if "@" in typed else None
+    return row["agent_id"] if row else typed
+
+
 def me(person: str | None) -> dict:
+    """Who is signed in. The dashboard asks this when it opens, which is also what registers the person (#157)."""
     from . import db, deciders, passkeys
 
     if not person:
         return {"person": None, "names": [], "decision_maker": False, "admin": False, "passkeys": [], "github": []}
     with db.get_pool().connection() as conn:
+        _register(conn, person)
         return {"person": person, "names": names_of(conn, person)[1:], "decision_maker": person in deciders.names(conn),
                 "admin": person in deciders.admins(conn),
                 "passkeys": passkeys.listed(conn, person),
@@ -84,8 +99,7 @@ def link(person: str | None, name: str, key: str | None = None) -> dict:
         holder = next((x for x in (person, name) if x in makers), None)
         if holder:
             deciders.check_key(conn, holder, key)
-        conn.execute("""INSERT INTO agents (agent_id, owner, repo, display_name) VALUES (%s, %s, %s, %s)
-                        ON CONFLICT (agent_id) DO NOTHING""", (person, person, HUMAN_REPO, f"{person} (human, via dashboard)"))
+        _register(conn, person)
         if holder == person and name in makers:
             conn.execute("""UPDATE decision_makers p SET can_decide = p.can_decide OR n.can_decide, is_admin = p.is_admin OR n.is_admin
                               FROM decision_makers n WHERE p.agent_id = %s AND n.agent_id = %s""", (person, name))

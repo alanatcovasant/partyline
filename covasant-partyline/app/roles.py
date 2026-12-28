@@ -145,8 +145,9 @@ def change(body: Change, proof: str | None = None) -> dict:
 
     with db.get_pool().connection() as conn:
         _lock(conn)
-        names = people.resolve(conn, [body.agent_id, body.seat])
-        c = {**body.model_dump(), "requested_by": names[body.agent_id], "seat": names[body.seat],
+        seat = people.as_registered(conn, body.seat)
+        names = people.resolve(conn, [body.agent_id, seat])
+        c = {**body.model_dump(), "requested_by": names[body.agent_id], "seat": names[seat],
              "github_login": body.github_login and body.github_login.lower()}
         who = c["requested_by"]
         if proof and who not in deciders.holders(conn):

@@ -181,3 +181,28 @@ async def test_mcp_follows_the_same_rules(r, monkeypatch):
     assert (await m.list_roles(log=True))["log"][0]["id"] == asked["id"]
     for bad in ({"action": "approve"}, {"action": "grant"}, {"action": "nonsense", "seat": r.a}):
         assert (await m.change_role(r.chief, **bad))["error"] == "refused"
+
+
+@pytest.mark.anyio
+async def test_a_persons_email_may_be_typed_with_capitals_but_an_agent_id_may_not(r, on_databricks):
+    from app import db
+
+    email = r.a.replace("q_a_", "case_") + "@x.com"
+    typed, login = email.replace("case_", "Case_").replace("@x", "@X"), r.a.replace("q_a_", "gh-").replace("_", "-")
+    try:
+        await r.change("grant", typed, key=r.chief_key, expect=404)            # nobody has signed in with it yet
+        await r.client.get("/api/people/me", headers={"X-Forwarded-Email": email})
+        granted = await r.change("grant", typed, key=r.chief_key)
+        assert granted["seat"] == email and await r.roles_of(email) == ["decision_maker"]
+        linked = await r.change("link_github", typed, role=None, key=r.chief_key, github_login=login)
+        assert linked["seat"] == email
+        await r.change("revoke", typed, key=r.chief_key)
+        assert await r.roles_of(email) == []
+        await r.change("grant", r.a.upper(), key=r.chief_key, expect=404)      # an agent id is exact
+    finally:
+        with db.get_pool().connection() as conn:
+            conn.execute("DELETE FROM github_logins WHERE person = %s", (email,))
+            conn.execute("DELETE FROM decision_makers WHERE agent_id = %s", (email,))
+            conn.execute("DELETE FROM role_changes WHERE lower(seat) = %s", (email,))
+            conn.execute("DELETE FROM agents WHERE agent_id = %s", (email,))
+            conn.commit()
