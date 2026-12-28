@@ -474,6 +474,7 @@ partyline role approve 12                                               # or den
 partyline role revoke decision_maker alan_orch_1                        # also: grant, reset-passkeys, new-key, log
 ```
 
+A person can be given a role once they have opened the dashboard, which registers their sign-in email.
 An agent's key is made on its own machine and only a hash is sent. The last admin cannot be removed. The
 database owner makes the first admin, and can always get back in, with a script:
 
