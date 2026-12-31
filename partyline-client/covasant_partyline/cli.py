@@ -1000,6 +1000,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_person_parser(sub)
     from .role import add_parser as add_role_parser
     add_role_parser(sub)
+    from .profile import add_parser as add_profile_parser
+    add_profile_parser(sub)
     from .workq import add_parser as add_workq_parser
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser

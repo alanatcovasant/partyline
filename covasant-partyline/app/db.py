@@ -438,6 +438,20 @@ CREATE TABLE IF NOT EXISTS github_logins (
     linked_at TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Personal settings and private contact details (#144). Never exposed in agent lists or logs.
+CREATE TABLE IF NOT EXISTS user_profiles (
+    agent_id          TEXT PRIMARY KEY,
+    theme             TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),
+    email             TEXT,
+    teams             TEXT,
+    mobile            TEXT,
+    timezone          TEXT,
+    quiet_hours_start TEXT,
+    quiet_hours_end   TEXT,
+    preferred_channel TEXT CHECK (preferred_channel IS NULL OR preferred_channel IN ('dashboard', 'email', 'teams', 'mobile')),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
 -- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
 -- person, with the decision key when a role is involved. See app/people.py.
 CREATE TABLE IF NOT EXISTS person_names (

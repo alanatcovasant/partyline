@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import deciders, people, progress, questions, roles
+from . import deciders, people, profiles, progress, questions, roles
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -334,6 +334,46 @@ async def person_names(action: str = "show", name: str | None = None) -> dict:
     if action not in ("link", "unlink") or not name:
         return {"error": "refused", "message": "action is show, link or unlink, and the last two need a name"}
     return await _question(people.link if action == "link" else people.unlink, person, name, key)
+
+
+@mcp.tool()
+async def get_profile(agent_id: str, seat: str | None = None) -> dict:
+    """Read your own (or, as an admin, another seat's) private profile (#144). Sends proof via header only."""
+    key = _headers().get(deciders.HEADER)
+    return await _question(lambda: profiles.get_profile(seat or agent_id, agent_id, key))
+
+
+@mcp.tool()
+async def update_profile(
+    agent_id: str,
+    seat: str | None = None,
+    theme: str | None = None,
+    email: str | None = None,
+    teams: str | None = None,
+    mobile: str | None = None,
+    timezone: str | None = None,
+    quiet_hours_start: str | None = None,
+    quiet_hours_end: str | None = None,
+    preferred_channel: str | None = None,
+) -> dict:
+    """Update your own (or, as an admin, another seat's) theme and contact details (#144)."""
+    key = _headers().get(deciders.HEADER)
+    kwargs = {"agent_id": agent_id}
+    for k, v in (
+        ("theme", theme), ("email", email), ("teams", teams), ("mobile", mobile),
+        ("timezone", timezone), ("quiet_hours_start", quiet_hours_start),
+        ("quiet_hours_end", quiet_hours_end), ("preferred_channel", preferred_channel),
+    ):
+        if v is not None:
+            kwargs[k] = v
+    return await _question(lambda: profiles.update_profile(seat or agent_id, profiles.ProfileUpdate(**kwargs), key))
+
+
+@mcp.tool()
+async def delete_profile(agent_id: str, seat: str | None = None) -> dict:
+    """Delete your own (or, as an admin, another seat's) saved profile and contact details (#144)."""
+    key = _headers().get(deciders.HEADER)
+    return await _question(lambda: profiles.delete_profile(seat or agent_id, agent_id, key))
 
 
 @mcp.tool()
