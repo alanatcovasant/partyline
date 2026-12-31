@@ -231,7 +231,9 @@ def answer(question_id: int, body: Answer, author: str | None = None, decision_k
 
     with db.get_pool().connection() as conn:
         q = _lock_open(conn, question_id)
+        db.check_not_blocked_or_retired(conn, body.agent_id, "answering")
         who = people.person_of(conn, body.agent_id)
+        db.check_not_blocked_or_retired(conn, who, "answering")
         deciders.check_answer(conn, q, who, decision_key)
         text = body.answer
         if body.choice is not None:

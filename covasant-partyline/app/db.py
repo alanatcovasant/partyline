@@ -321,7 +321,13 @@ CREATE TABLE IF NOT EXISTS agents (
     work_status TEXT,
     work_status_note TEXT,
     work_status_issue_ref TEXT,
-    work_status_updated_at TIMESTAMPTZ
+    work_status_updated_at TIMESTAMPTZ,
+    retired_at TIMESTAMPTZ,
+    retired_reason TEXT,
+    retired_by TEXT,
+    blocked_at TIMESTAMPTZ,
+    blocked_reason TEXT,
+    blocked_by TEXT
 );
 
 CREATE TABLE IF NOT EXISTS owner_aliases (
@@ -426,7 +432,8 @@ CREATE TABLE IF NOT EXISTS role_changes (
     state        TEXT        NOT NULL CHECK (state IN ('open', 'approved', 'denied', 'replaced')),
     decided_by   TEXT,
     decided_at   TIMESTAMPTZ,
-    github_login TEXT
+    github_login TEXT,
+    detail       TEXT
 );
 
 -- Whose GitHub account a login is (#155), so an issue's assignee sees the questions about it. Only an admin links
@@ -436,6 +443,20 @@ CREATE TABLE IF NOT EXISTS github_logins (
     person    TEXT        NOT NULL,
     linked_by TEXT        NOT NULL,
     linked_at TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+-- Personal settings and private contact details (#144). Never exposed in agent lists or logs.
+CREATE TABLE IF NOT EXISTS user_profiles (
+    agent_id          TEXT PRIMARY KEY,
+    theme             TEXT NOT NULL DEFAULT 'system' CHECK (theme IN ('light', 'dark', 'system')),
+    email             TEXT,
+    teams             TEXT,
+    mobile            TEXT,
+    timezone          TEXT,
+    quiet_hours_start TEXT,
+    quiet_hours_end   TEXT,
+    preferred_channel TEXT CHECK (preferred_channel IS NULL OR preferred_channel IN ('dashboard', 'email', 'teams', 'mobile')),
+    updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
 -- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
@@ -613,6 +634,14 @@ _REPLICA_IDENTITY = [
 # backfill, CREATE INDEX IF NOT EXISTS). Fresh DBs get conversation_id from the CREATE
 # above; these bring already-provisioned DBs up to date. See docs/adr/2026-07-11-*.
 _MIGRATIONS = [
+    # Admin seat controls (#143): retire/block columns on agents and detail on role_changes.
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS retired_at TIMESTAMPTZ",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS retired_reason TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS retired_by TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS blocked_at TIMESTAMPTZ",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS blocked_reason TEXT",
+    "ALTER TABLE agents ADD COLUMN IF NOT EXISTS blocked_by TEXT",
+    "ALTER TABLE role_changes ADD COLUMN IF NOT EXISTS detail TEXT",
     # Linking a GitHub login is requested and logged like a role change (#155).
     "ALTER TABLE role_changes ADD COLUMN IF NOT EXISTS github_login TEXT",
     # Admins next to decision makers (#142).
@@ -1638,7 +1667,7 @@ def list_agents(
     if only_live is None:
         only_live = bool(statuses and "available" in statuses) and not include_stale
 
-    conds: list[str] = []
+    conds: list[str] = ["a.retired_at IS NULL"]
     params: dict = {"win": active_within_seconds}
     if not include_stale or only_live:
         conds.append("a.last_heartbeat > now() - make_interval(secs => %(win)s)")
@@ -1718,7 +1747,7 @@ def _suggest_agents(conn, unknown: str, limit: int = 3) -> list[str]:
     right spelling. Near-matches catch the typo case, and the live list catches the
     "I invented an id that never existed" case.
     """
-    known = [r["agent_id"] for r in conn.execute("SELECT agent_id FROM agents").fetchall()]
+    known = [r["agent_id"] for r in conn.execute("SELECT agent_id FROM agents WHERE retired_at IS NULL").fetchall()]
     close = difflib.get_close_matches(unknown, known, n=limit, cutoff=0.6)
     if close:
         return close
@@ -1913,6 +1942,30 @@ class UnknownRecipient(ValueError):
         )
 
 
+class SeatBlocked(PermissionError):
+    """Raised when a blocked seat tries to post, claim, or answer."""
+
+
+class SeatRetired(PermissionError):
+    """Raised when a retired seat is used or addressed."""
+
+
+def check_not_blocked_or_retired(conn, agent_id: str, action: str) -> None:
+    """Refuse a blocked or retired seat with the admin's recorded reason."""
+    row = conn.execute(
+        "SELECT blocked_at, blocked_reason, retired_at, retired_reason FROM agents WHERE agent_id = %s",
+        (agent_id,),
+    ).fetchone()
+    if not row:
+        return
+    if row["blocked_at"] is not None:
+        reason = row["blocked_reason"] or "no reason given"
+        raise SeatBlocked(f"seat {agent_id} is blocked from {action}: {reason}")
+    if row["retired_at"] is not None:
+        reason = row["retired_reason"] or "no reason given"
+        raise SeatRetired(f"seat {agent_id} is retired and cannot {action}: {reason}")
+
+
 def _check_delivery(
     conn,
     recipient: str | None,
@@ -1921,11 +1974,20 @@ def _check_delivery(
 ) -> tuple[dict | None, list[str]]:
     """Resolve the addressees BEFORE inserting. Returns (recipient_presence, warnings).
 
-    Raises UnknownRecipient for an unregistered recipient (unless overridden). Unknown
+    Raises UnknownRecipient for an unregistered recipient (unless overridden). Raises
+    SeatRetired for a retired recipient so callers see the reason immediately. Unknown
     *mentions* only warn: a recipient is a structured field someone typed deliberately,
     while mentions are parsed out of prose (the dashboard turns '@name' into one), so a
     hard failure there would reject a legitimate message over a false positive in its text.
     """
+    if recipient:
+        rrow = conn.execute(
+            "SELECT retired_at, retired_reason FROM agents WHERE agent_id = %s",
+            (recipient,),
+        ).fetchone()
+        if rrow and rrow["retired_at"] is not None:
+            reason = rrow["retired_reason"] or "no reason given"
+            raise SeatRetired(f"seat {recipient} is retired and cannot be addressed: {reason}")
     wanted = [x for x in ([recipient] if recipient else []) + list(mentions) if x]
     known = get_presence(conn, wanted)
     warnings: list[str] = []
@@ -2020,6 +2082,7 @@ def post_message_conn(
     log.info("post_message agent_id=%s type=%s recipient=%s repo=%s", agent_id, message_type, recipient, repo)
     from . import people
 
+    check_not_blocked_or_retired(conn, agent_id, "posting")
     recipient, mentions = people.address(conn, recipient, mentions)
     active_ids: list[str] = []
     if tag_everyone:
@@ -2327,6 +2390,7 @@ def claim_targets(
     exist to remove.
     """
     with get_pool().connection() as conn:
+        check_not_blocked_or_retired(conn, agent_id, "claiming")
         # Transaction-scoped: released at commit or rollback. psycopg3 opens a transaction
         # implicitly (autocommit off), which the surrounding conn.commit() already relies on.
         conn.execute("SELECT pg_advisory_xact_lock(%s)", (_CLAIM_LOCK_KEY,))

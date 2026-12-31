@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import deciders, events, handoff, passkeys, people, progress, roles, questions, sprint, standup, vq, workq
+from . import admin_seats, deciders, events, handoff, passkeys, people, profiles, progress, roles, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -718,6 +718,8 @@ async def post_message(body: PostMessage, request: Request) -> dict:
     except db.UnknownRecipient as exc:
         log.warning("post_message REFUSED agent_id=%s recipient=%s", body.agent_id, exc.recipient)
         raise _unknown_recipient(exc)
+    except (db.SeatBlocked, db.SeatRetired) as exc:
+        raise HTTPException(403, str(exc))
     log.info(
         "post_message ok id=%s agent_id=%s type=%s recipient=%s mentions=%s repo=%s branch=%s warnings=%s",
         row.get("id"),
@@ -808,6 +810,28 @@ async def list_decision_makers() -> list[str]:
     return await run_in_threadpool(deciders.list_names)
 
 
+@router.get("/profiles/{seat}")
+async def get_profile(seat: str, agent_id: str, request: Request) -> dict:
+    """Read a person's/seat's private profile (#144). Visible only to that seat or an admin."""
+    return await run_in_threadpool(
+        _question_call, profiles.get_profile, seat, agent_id, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.put("/profiles/{seat}")
+async def update_profile(seat: str, body: profiles.ProfileUpdate, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, profiles.update_profile, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.delete("/profiles/{seat}")
+async def delete_profile(seat: str, agent_id: str, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, profiles.delete_profile, seat, agent_id, request.headers.get(deciders.HEADER)
+    )
+
+
 @router.get("/roles")
 async def get_roles() -> dict:
     """Who has which role, and the requests that wait for an admin."""
@@ -823,6 +847,65 @@ async def get_role_log(limit: int = Query(50, ge=1, le=500)) -> list[dict]:
 async def change_role(body: roles.Change, request: Request) -> dict:
     """An admin with proof makes the change (state `approved`); anyone else asks for it (state `open`)."""
     return await run_in_threadpool(_question_call, roles.change, body, request.headers.get(deciders.HEADER))
+
+
+@router.get("/admin/seats")
+async def list_admin_seats(
+    include_retired: bool = True,
+    q: str | None = None,
+    owner: str | None = None,
+    repo: str | None = None,
+    state: str | None = None,
+) -> list[dict]:
+    """List every registered seat with owner, repo, last seen, roles, claims, and open questions (#143)."""
+    return await run_in_threadpool(
+        _question_call,
+        lambda: admin_seats.list_seats(
+            include_retired=include_retired, q=q, owner=owner, repo=repo, state=state
+        ),
+    )
+
+
+@router.patch("/admin/seats/{seat}")
+async def edit_admin_seat(seat: str, body: admin_seats.EditSeat, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, admin_seats.edit_seat, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/admin/seats/{seat}/retire")
+async def retire_admin_seat(seat: str, body: admin_seats.StateChange, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, admin_seats.retire_seat, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/admin/seats/{seat}/restore")
+async def restore_admin_seat(seat: str, body: admin_seats.StateChange, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, admin_seats.restore_seat, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/admin/seats/{seat}/block")
+async def block_admin_seat(seat: str, body: admin_seats.StateChange, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, admin_seats.block_seat, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/admin/seats/{seat}/unblock")
+async def unblock_admin_seat(seat: str, body: admin_seats.StateChange, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, admin_seats.unblock_seat, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/admin/seats/{seat}/release-claim")
+async def release_admin_seat_claim(seat: str, body: admin_seats.ReleaseSeatClaim, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, admin_seats.release_seat_claim, seat, body, request.headers.get(deciders.HEADER)
+    )
 
 
 @router.post("/roles/requests/{request_id}/decide")
@@ -946,17 +1029,20 @@ async def ack_checkpoint(body: Checkpoint) -> dict:
 async def claim_resource(body: ClaimRequest) -> dict:
     ttl = body.ttl_seconds or settings.default_claim_ttl_seconds
     body.resource_type = body.resource_type or infer_resource_type(body.resource_path)
-    acquired, claim = await run_in_threadpool(
-        db.claim_resource,
-        body.agent_id,
-        body.repo,
-        body.branch,
-        body.resource_path,
-        body.resource_type,
-        body.claim_scope.value,
-        body.reason,
-        ttl,
-    )
+    try:
+        acquired, claim = await run_in_threadpool(
+            db.claim_resource,
+            body.agent_id,
+            body.repo,
+            body.branch,
+            body.resource_path,
+            body.resource_type,
+            body.claim_scope.value,
+            body.reason,
+            ttl,
+        )
+    except (db.SeatBlocked, db.SeatRetired) as exc:
+        raise HTTPException(403, str(exc))
     log.info(
         "claim_resource agent_id=%s repo=%s branch=%s resource=%s acquired=%s ttl=%s",
         body.agent_id,
@@ -977,16 +1063,19 @@ async def claim_work_item(body: ClaimWorkItemRequest) -> dict:
     ttl = body.ttl_seconds or settings.default_claim_ttl_seconds
     targets = [(body.work_item, infer_resource_type(body.work_item))]
     targets += [(p, infer_resource_type(p)) for p in body.paths]
-    acquired, claims, blocker = await run_in_threadpool(
-        db.claim_targets,
-        body.agent_id,
-        body.repo,
-        body.branch,
-        targets,
-        body.claim_scope.value,
-        body.reason,
-        ttl,
-    )
+    try:
+        acquired, claims, blocker = await run_in_threadpool(
+            db.claim_targets,
+            body.agent_id,
+            body.repo,
+            body.branch,
+            targets,
+            body.claim_scope.value,
+            body.reason,
+            ttl,
+        )
+    except (db.SeatBlocked, db.SeatRetired) as exc:
+        raise HTTPException(403, str(exc))
     log.info(
         "claim_work_item agent_id=%s work_item=%s paths=%s acquired=%s blocker=%s",
         body.agent_id,
