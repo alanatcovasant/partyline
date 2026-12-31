@@ -9,13 +9,11 @@ import {
 import { ProgressBoard, taskLink, type Task } from "./ProgressBoard";
 import { ValidationQueue, type VqCounts } from "./ValidationQueue";
 import { Questions } from "./Questions";
-import { Roles } from "./Roles";
-import { ProfileSettings } from "./ProfileSettings";
+import { AdminPage } from "./AdminPage";
 import { useDecisionAlerts } from "./decisionAlerts";
 import { age, NO_QUESTIONS, type QuestionCounts } from "./questionList";
 import { explainPostFailure, useSender } from "./sender";
 import { SprintLedger } from "./SprintLedger";
-import { SprintAdmin } from "./SprintAdmin";
 import { StandupView } from "./StandupView";
 import { DocsView } from "./DocsView";
 
@@ -1731,12 +1729,30 @@ export function App() {
           />
         )}
         {subTab === "admin" && (
-          <SprintAdmin initialSprint={adminSprint} />
+          <AdminPage
+            agents={agents.map((a) => a.agent_id)}
+            newestMessageId={newestMessageId}
+            initialSprint={adminSprint}
+          />
         )}
 
-        {subTab === "roles" && <Roles agents={agents.map((a) => a.agent_id)} newestMessageId={newestMessageId} />}
+        {subTab === "roles" && (
+          <AdminPage
+            agents={agents.map((a) => a.agent_id)}
+            newestMessageId={newestMessageId}
+            initialSprint={adminSprint}
+            initialSection="roles"
+          />
+        )}
 
-        {subTab === "settings" && <ProfileSettings />}
+        {subTab === "settings" && (
+          <AdminPage
+            agents={agents.map((a) => a.agent_id)}
+            newestMessageId={newestMessageId}
+            initialSprint={adminSprint}
+            initialSection="settings"
+          />
+        )}
 
         {subTab === "standup" && (
           <StandupView />
