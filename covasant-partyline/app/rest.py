@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import admin_seats, deciders, events, handoff, passkeys, people, profiles, progress, roles, questions, sprint, standup, vq, workq
+from . import admin_seats, approvals, deciders, events, handoff, passkeys, people, profiles, progress, roles, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -808,6 +808,45 @@ async def answer_question(question_id: int, body: questions.Answer, request: Req
 @router.get("/decision-makers")
 async def list_decision_makers() -> list[str]:
     return await run_in_threadpool(deciders.list_names)
+
+
+@router.post("/approvals")
+async def create_approval(body: approvals.ApprovalRequest) -> dict:
+    """Request a scoped, expiring approval (#147)."""
+    return await run_in_threadpool(_question_call, approvals.request_approval, body)
+
+
+@router.get("/approvals")
+async def list_approvals_route(
+    state: str | None = None,
+    action: str | None = None,
+    target: str | None = None,
+    limit: int = Query(100, ge=1, le=500),
+) -> list[dict]:
+    return await run_in_threadpool(_question_call, approvals.list_approvals, state, action, target, limit)
+
+
+@router.post("/approvals/check")
+async def check_approval_route(body: approvals.ApprovalCheck) -> dict:
+    """Atomically verify and consume one matching approval (#147)."""
+    return await run_in_threadpool(_question_call, approvals.check_and_consume, body)
+
+
+@router.get("/approvals/{approval_id}")
+async def get_approval_route(approval_id: int) -> dict:
+    return await run_in_threadpool(_question_call, approvals.get_approval, approval_id)
+
+
+@router.post("/approvals/{approval_id}/decide")
+async def decide_approval_route(approval_id: int, body: approvals.ApprovalDecision, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, approvals.decide_approval, approval_id, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/approvals/{approval_id}/withdraw")
+async def withdraw_approval_route(approval_id: int, body: approvals.ApprovalWithdraw) -> dict:
+    return await run_in_threadpool(_question_call, approvals.withdraw_approval, approval_id, body)
 
 
 @router.get("/profiles/{seat}")

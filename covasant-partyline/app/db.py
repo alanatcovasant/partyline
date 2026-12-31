@@ -459,6 +459,27 @@ CREATE TABLE IF NOT EXISTS user_profiles (
     updated_at        TIMESTAMPTZ NOT NULL DEFAULT now()
 );
 
+-- Scoped, expiring approvals that scripts can check atomically (#147).
+CREATE TABLE IF NOT EXISTS approvals (
+    id              BIGSERIAL   PRIMARY KEY,
+    requester       TEXT        NOT NULL,
+    action          TEXT        NOT NULL,
+    target          TEXT        NOT NULL,
+    commit_sha      TEXT,
+    reason          TEXT,
+    state           TEXT        NOT NULL CHECK (state IN ('open', 'approved', 'denied', 'withdrawn', 'used')),
+    ttl_seconds     INTEGER     NOT NULL DEFAULT 14400,
+    decided_by      TEXT,
+    decided_at      TIMESTAMPTZ,
+    decision_reason TEXT,
+    expires_at      TIMESTAMPTZ,
+    used_by         TEXT,
+    used_at         TIMESTAMPTZ,
+    used_note       TEXT,
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+CREATE INDEX IF NOT EXISTS ix_approvals_scope ON approvals (action, target, commit_sha, state);
+
 -- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
 -- person, with the decision key when a role is involved. See app/people.py.
 CREATE TABLE IF NOT EXISTS person_names (
