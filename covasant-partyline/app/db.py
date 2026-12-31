@@ -480,6 +480,30 @@ CREATE TABLE IF NOT EXISTS approvals (
 );
 CREATE INDEX IF NOT EXISTS ix_approvals_scope ON approvals (action, target, commit_sha, state);
 
+-- Per-person question alert rules and delivery log (#145).
+CREATE TABLE IF NOT EXISTS alert_rules (
+    agent_id         TEXT        PRIMARY KEY,
+    enabled          BOOLEAN     NOT NULL DEFAULT true,
+    scope            TEXT        NOT NULL DEFAULT 'decisions' CHECK (scope IN ('decisions', 'all')),
+    delay_seconds    INTEGER     NOT NULL DEFAULT 0,
+    reminder_seconds INTEGER,
+    webhook_url      TEXT,
+    updated_at       TIMESTAMPTZ NOT NULL DEFAULT now()
+);
+
+CREATE TABLE IF NOT EXISTS alert_deliveries (
+    id          BIGSERIAL   PRIMARY KEY,
+    question_id BIGINT,
+    recipient   TEXT        NOT NULL,
+    channel     TEXT        NOT NULL DEFAULT 'teams',
+    state       TEXT        NOT NULL CHECK (state IN ('pending', 'sent', 'failed', 'cancelled', 'suppressed')),
+    error       TEXT,
+    payload     JSONB       NOT NULL DEFAULT '{}'::jsonb,
+    created_at  TIMESTAMPTZ NOT NULL DEFAULT now(),
+    sent_at     TIMESTAMPTZ
+);
+CREATE INDEX IF NOT EXISTS ix_alert_deliveries_q ON alert_deliveries (question_id, state);
+
 -- Other names a person used on the line, linked to their sign-in email (#142). Written only for the signed-in
 -- person, with the decision key when a role is involved. See app/people.py.
 CREATE TABLE IF NOT EXISTS person_names (

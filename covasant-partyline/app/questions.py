@@ -221,7 +221,10 @@ def ask(body: Ask, author: str | None = None) -> dict:
         body.agent_id, "question", _text(body.recipient), _text(body.repo), _text(body.branch), None,
         _text(body.issue_ref), payload, meta, body.mentions, None, author, body.question,
         allow_unregistered_recipient=body.allow_unregistered_recipient)
-    return {**show(msg["id"]), "recipient_presence": msg["recipient_presence"], "warnings": msg["delivery_warnings"]}
+    row = show(msg["id"])
+    from . import question_alerts
+    question_alerts.dispatch_for_question(row)
+    return {**row, "recipient_presence": msg["recipient_presence"], "warnings": msg["delivery_warnings"]}
 
 
 def answer(question_id: int, body: Answer, author: str | None = None, decision_key: str | None = None) -> dict:
@@ -245,6 +248,8 @@ def answer(question_id: int, body: Answer, author: str | None = None, decision_k
         conn.execute(
             "UPDATE questions SET state=%s, answer=%s, closed_by=%s, closed_at=now(), answer_message_id=%s WHERE id=%s",
             (ANSWERED, text, who, msg["id"], question_id))
+        from . import question_alerts
+        question_alerts.cancel_for_question(conn, question_id)
         row = _get(conn, question_id)
         conn.commit()
     return {**row, "warnings": msg["delivery_warnings"]}
@@ -267,6 +272,8 @@ def withdraw(question_id: int, body: Withdraw, author: str | None = None) -> dic
                               reason, author, WITHDRAWN)["delivery_warnings"]
         conn.execute("UPDATE questions SET state=%s, closed_by=%s, closed_at=now(), withdraw_reason=%s WHERE id=%s",
                      (WITHDRAWN, who, reason, question_id))
+        from . import question_alerts
+        question_alerts.cancel_for_question(conn, question_id)
         row = _get(conn, question_id)
         conn.commit()
     return {**row, "warnings": warnings}

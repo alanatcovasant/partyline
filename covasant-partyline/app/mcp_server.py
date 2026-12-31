@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import admin_seats, approvals, deciders, people, profiles, progress, questions, roles
+from . import admin_seats, approvals, deciders, people, profiles, progress, question_alerts, questions, roles
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -334,6 +334,55 @@ async def person_names(action: str = "show", name: str | None = None) -> dict:
     if action not in ("link", "unlink") or not name:
         return {"error": "refused", "message": "action is show, link or unlink, and the last two need a name"}
     return await _question(people.link if action == "link" else people.unlink, person, name, key)
+
+
+@mcp.tool()
+async def get_alert_rule(agent_id: str, seat: str | None = None) -> dict:
+    """Read your (or, as an admin, another seat's) alert rules (#145)."""
+    key = _headers().get(deciders.HEADER)
+    return await _question(lambda: question_alerts.get_rule(seat or agent_id, agent_id, key))
+
+
+@mcp.tool()
+async def update_alert_rule(
+    agent_id: str,
+    seat: str | None = None,
+    enabled: bool = True,
+    scope: str = "decisions",
+    delay_seconds: int = 0,
+    reminder_seconds: int | None = None,
+    webhook_url: str | None = None,
+) -> dict:
+    """Update alert rules for a decision maker (#145)."""
+    key = _headers().get(deciders.HEADER)
+    return await _question(
+        lambda: question_alerts.update_rule(
+            seat or agent_id,
+            question_alerts.AlertRuleUpdate(
+                agent_id=agent_id, enabled=enabled, scope=scope,
+                delay_seconds=delay_seconds, reminder_seconds=reminder_seconds, webhook_url=webhook_url,
+            ),
+            key,
+        )
+    )
+
+
+@mcp.tool()
+async def send_test_alert(agent_id: str, seat: str | None = None, webhook_url: str | None = None) -> dict:
+    """Send a test Teams webhook alert (#145)."""
+    key = _headers().get(deciders.HEADER)
+    return await _question(
+        lambda: question_alerts.send_test_alert(
+            question_alerts.TestAlertRequest(agent_id=agent_id, seat=seat, webhook_url=webhook_url), key
+        )
+    )
+
+
+@mcp.tool()
+async def list_alert_failures(limit: int = 50) -> dict:
+    """List failed alert deliveries for admins (#145)."""
+    rows = await _question(lambda: question_alerts.list_failures(limit))
+    return rows if isinstance(rows, dict) else {"failures": rows}
 
 
 @mcp.tool()

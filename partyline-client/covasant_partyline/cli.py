@@ -1006,6 +1006,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_profile_parser(sub)
     from .approval import add_parser as add_approval_parser
     add_approval_parser(sub)
+    from .alert import add_parser as add_alert_parser
+    add_alert_parser(sub)
     from .workq import add_parser as add_workq_parser
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser

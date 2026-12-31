@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import admin_seats, approvals, deciders, events, handoff, passkeys, people, profiles, progress, roles, questions, sprint, standup, vq, workq
+from . import admin_seats, approvals, deciders, events, handoff, passkeys, people, profiles, progress, question_alerts, roles, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -808,6 +808,32 @@ async def answer_question(question_id: int, body: questions.Answer, request: Req
 @router.get("/decision-makers")
 async def list_decision_makers() -> list[str]:
     return await run_in_threadpool(deciders.list_names)
+
+
+@router.get("/alerts/rules/{seat}")
+async def get_alert_rule(seat: str, agent_id: str, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, question_alerts.get_rule, seat, agent_id, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.put("/alerts/rules/{seat}")
+async def update_alert_rule(seat: str, body: question_alerts.AlertRuleUpdate, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, question_alerts.update_rule, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.post("/alerts/test")
+async def send_test_alert_route(body: question_alerts.TestAlertRequest, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, question_alerts.send_test_alert, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.get("/alerts/failures")
+async def list_alert_failures(limit: int = Query(50, ge=1, le=500)) -> list[dict]:
+    return await run_in_threadpool(question_alerts.list_failures, limit)
 
 
 @router.post("/approvals")
