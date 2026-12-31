@@ -1002,6 +1002,8 @@ def build_parser() -> argparse.ArgumentParser:
     add_role_parser(sub)
     from .admin_seat import add_parser as add_admin_seat_parser
     add_admin_seat_parser(sub)
+    from .profile import add_parser as add_profile_parser
+    add_profile_parser(sub)
     from .workq import add_parser as add_workq_parser
     add_workq_parser(sub)
     from .sprint import add_parser as add_sprint_parser

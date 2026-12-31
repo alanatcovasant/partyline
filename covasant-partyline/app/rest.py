@@ -42,7 +42,7 @@ from .models import (
 )
 from .targets import infer_resource_type
 from .notify import hub
-from . import admin_seats, deciders, events, handoff, passkeys, people, progress, roles, questions, sprint, standup, vq, workq
+from . import admin_seats, deciders, events, handoff, passkeys, people, profiles, progress, roles, questions, sprint, standup, vq, workq
 from uuid import UUID
 
 router = APIRouter(prefix="/api", tags=["partyline"])
@@ -808,6 +808,28 @@ async def answer_question(question_id: int, body: questions.Answer, request: Req
 @router.get("/decision-makers")
 async def list_decision_makers() -> list[str]:
     return await run_in_threadpool(deciders.list_names)
+
+
+@router.get("/profiles/{seat}")
+async def get_profile(seat: str, agent_id: str, request: Request) -> dict:
+    """Read a person's/seat's private profile (#144). Visible only to that seat or an admin."""
+    return await run_in_threadpool(
+        _question_call, profiles.get_profile, seat, agent_id, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.put("/profiles/{seat}")
+async def update_profile(seat: str, body: profiles.ProfileUpdate, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, profiles.update_profile, seat, body, request.headers.get(deciders.HEADER)
+    )
+
+
+@router.delete("/profiles/{seat}")
+async def delete_profile(seat: str, agent_id: str, request: Request) -> dict:
+    return await run_in_threadpool(
+        _question_call, profiles.delete_profile, seat, agent_id, request.headers.get(deciders.HEADER)
+    )
 
 
 @router.get("/roles")
