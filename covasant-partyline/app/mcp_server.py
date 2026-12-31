@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import deciders, people, progress, questions, roles
+from . import admin_seats, deciders, people, progress, questions, roles
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -363,6 +363,62 @@ async def change_role(
         return await _question(lambda: roles.decide(request_id, roles.Decide(agent_id=agent_id, approve=action == "approve"), key))
     return await _question(lambda: roles.change(roles.Change(
         agent_id=agent_id, action=action, seat=seat or "", role=role, reason=reason, github_login=github_login), None if ask_admin else key))
+
+
+@mcp.tool()
+async def list_admin_seats(
+    include_retired: bool = True,
+    q: str | None = None,
+    owner: str | None = None,
+    repo: str | None = None,
+    state: str | None = None,
+) -> dict:
+    """List every registered seat with owner, repo, last seen, roles, claims, and open questions (#143)."""
+    rows = await _question(
+        lambda: admin_seats.list_seats(
+            include_retired=include_retired, q=q, owner=owner, repo=repo, state=state
+        )
+    )
+    if isinstance(rows, dict):
+        return rows
+    return {"seats": rows}
+
+
+@mcp.tool()
+async def manage_seat(
+    agent_id: str,
+    action: str,
+    seat: str,
+    display_name: str | None = None,
+    owner: str | None = None,
+    reason: str | None = None,
+    resource_path: str | None = None,
+    claim_id: str | None = None,
+) -> dict:
+    """Admin seat control (#143). `action` is edit, retire, restore, block, unblock, or release_claim.
+    Requires an admin's proof in the X-Partyline-Decision-Key header, never as an argument."""
+    key = _headers().get(deciders.HEADER)
+    if action == "edit":
+        return await _question(
+            lambda: admin_seats.edit_seat(
+                seat, admin_seats.EditSeat(agent_id=agent_id, display_name=display_name, owner=owner, reason=reason), key
+            )
+        )
+    if action == "retire":
+        return await _question(lambda: admin_seats.retire_seat(seat, admin_seats.StateChange(agent_id=agent_id, reason=reason), key))
+    if action == "restore":
+        return await _question(lambda: admin_seats.restore_seat(seat, admin_seats.StateChange(agent_id=agent_id, reason=reason), key))
+    if action == "block":
+        return await _question(lambda: admin_seats.block_seat(seat, admin_seats.StateChange(agent_id=agent_id, reason=reason), key))
+    if action == "unblock":
+        return await _question(lambda: admin_seats.unblock_seat(seat, admin_seats.StateChange(agent_id=agent_id, reason=reason), key))
+    if action == "release_claim":
+        return await _question(
+            lambda: admin_seats.release_seat_claim(
+                seat, admin_seats.ReleaseSeatClaim(agent_id=agent_id, resource_path=resource_path, claim_id=claim_id, reason=reason), key
+            )
+        )
+    return {"error": "refused", "message": "action must be one of: edit, retire, restore, block, unblock, release_claim"}
 
 
 @mcp.tool()
