@@ -19,7 +19,7 @@ from mcp.server.fastmcp import FastMCP
 
 from . import db
 from .config import settings
-from . import admin_seats, deciders, people, profiles, progress, questions, roles
+from . import admin_seats, approvals, deciders, people, profiles, progress, questions, roles
 from .targets import InvalidTarget, infer_resource_type, validate_target
 
 log = logging.getLogger("partyline.mcp")
@@ -334,6 +334,73 @@ async def person_names(action: str = "show", name: str | None = None) -> dict:
     if action not in ("link", "unlink") or not name:
         return {"error": "refused", "message": "action is show, link or unlink, and the last two need a name"}
     return await _question(people.link if action == "link" else people.unlink, person, name, key)
+
+
+@mcp.tool()
+async def request_approval(
+    agent_id: str,
+    action: str,
+    target: str,
+    commit_sha: str | None = None,
+    reason: str | None = None,
+    ttl_seconds: int = 14400,
+) -> dict:
+    """Request a scoped, expiring approval (#147)."""
+    return await _question(
+        lambda: approvals.request_approval(
+            approvals.ApprovalRequest(
+                agent_id=agent_id, action=action, target=target, commit_sha=commit_sha, reason=reason, ttl_seconds=ttl_seconds
+            )
+        )
+    )
+
+
+@mcp.tool()
+async def list_approvals(
+    state: str | None = None, action: str | None = None, target: str | None = None, limit: int = 100
+) -> dict:
+    """List scoped approvals (#147)."""
+    rows = await _question(lambda: approvals.list_approvals(state, action, target, limit))
+    return rows if isinstance(rows, dict) else {"approvals": rows}
+
+
+@mcp.tool()
+async def decide_approval(
+    approval_id: int,
+    agent_id: str,
+    approve: bool,
+    reason: str | None = None,
+    ttl_seconds: int | None = None,
+) -> dict:
+    """Approve or deny a scoped approval (#147). Decision-maker proof comes via header only."""
+    key = _headers().get(deciders.HEADER)
+    return await _question(
+        lambda: approvals.decide_approval(
+            approval_id,
+            approvals.ApprovalDecision(agent_id=agent_id, approve=approve, reason=reason, ttl_seconds=ttl_seconds),
+            key,
+        )
+    )
+
+
+@mcp.tool()
+async def check_approval(
+    action: str,
+    target: str,
+    commit_sha: str | None = None,
+    approval_id: int | None = None,
+    used_by: str | None = None,
+    used_note: str | None = None,
+) -> dict:
+    """Atomically verify and consume one matching approval (#147)."""
+    return await _question(
+        lambda: approvals.check_and_consume(
+            approvals.ApprovalCheck(
+                action=action, target=target, commit_sha=commit_sha,
+                approval_id=approval_id, used_by=used_by, used_note=used_note,
+            )
+        )
+    )
 
 
 @mcp.tool()
