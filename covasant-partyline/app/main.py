@@ -37,6 +37,7 @@ from starlette.staticfiles import StaticFiles
 
 from . import __build_timestamp__, __git_commit__, __version__, db
 from .config import ConfigInvalid, ConfigMissing, settings, validate_startup
+from . import server_auth
 from .mcp_server import mcp
 from .notify import hub
 from .rest import router as rest_router
@@ -158,6 +159,7 @@ async def lifespan(_: FastAPI):
         # can still inject PG* after start; the self-heal loop below picks it up.
         try:
             log.info("Database credential provider: %s", validate_startup())
+            log.info("Server auth mode: %s", server_auth.resolve_auth_mode())
         except ConfigMissing as exc:
             log.warning("Database not selected yet: %s", exc)
         except ConfigInvalid:
@@ -205,6 +207,7 @@ async def lifespan(_: FastAPI):
 
 
 app = FastAPI(title="Covasant Partyline", version=__version__, lifespan=lifespan)
+app.middleware("http")(server_auth.enforce_auth)
 app.include_router(rest_router)
 app.mount("/mcp", mcp_app)
 
