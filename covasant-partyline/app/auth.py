@@ -45,7 +45,10 @@ def sign_in(headers) -> SignIn:
     host a caller could put any email in them, so they are ignored there.
     """
     if not strong_databricks_runtime(os.environ):
-        return SignIn()
+        from . import server_auth
+
+        proxy_email = server_auth.trusted_proxy_email(headers)
+        return SignIn(proxy_email, None) if proxy_email else SignIn()
     email = (headers.get("x-forwarded-email") or "").strip().lower()
     return SignIn(email or None, headers.get("x-forwarded-preferred-username"))
 
