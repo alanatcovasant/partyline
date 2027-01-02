@@ -955,12 +955,19 @@ def resolve_stream_token(url: str, profile: str | None, fallback: str | None = N
     once it expired, the Apps auth proxy 401'd every reconnect forever. Call this once
     per (re)connect instead:
 
+      - honor an explicit non-Databricks provider (`PARTYLINE_AUTH_PROVIDER` / `authProvider`);
       - prefer re-minting from the CLI profile (``databricks auth token`` auto-refreshes
         from its cache, so this is cheap and always current);
       - fall back to PARTYLINE_TOKEN / the initial token when there is no profile or the
         CLI mint fails (e.g. no databricks CLI on the box);
       - stay tokenless for a localhost app (unauthenticated dev server).
     """
+    from . import auth_provider
+
+    cfg = _load_config()
+    provider = auth_provider.resolve_provider(url=url, cfg=cfg)
+    if provider and provider != "databricks":
+        return auth_provider.resolve_token(provider, url=url, cfg=cfg)
     if url.startswith("http://localhost"):
         return None
     if profile:
