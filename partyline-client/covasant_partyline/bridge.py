@@ -65,7 +65,10 @@ import sys
 import time
 from contextlib import AsyncExitStack
 
-from databricks.sdk.core import Config
+try:
+    from databricks.sdk.core import Config
+except ModuleNotFoundError:  # non-Databricks deployments need no databricks-sdk (#118)
+    Config = None  # type: ignore[assignment,misc]
 
 from mcp import types as mcp_types
 from mcp.client.session import ClientSession
